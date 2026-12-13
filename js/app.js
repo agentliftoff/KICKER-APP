@@ -1,7 +1,7 @@
 // UI der Kicker-Stats-App: Kamera, Kalibrierung, Live-Spiel, Setup, Statistik, Verlauf.
 
 import { db } from './db.js';
-import { DEFAULT_TABLE, DEFAULT_DETECTION, DEFAULT_SPECIALS, SPECIAL_LABELS, ROD_LAYOUT } from './config.js';
+import { APP_VERSION, DEFAULT_TABLE, DEFAULT_DETECTION, DEFAULT_SPECIALS, SPECIAL_LABELS, ROD_LAYOUT } from './config.js';
 import { tableHomography, applyHomography, computeHomography, pointInPolygon } from './geometry.js';
 import { BallTracker, sampleColor } from './tracker.js';
 import { MatchEngine } from './engine.js';
@@ -66,7 +66,7 @@ async function load() {
   $('#chk-autonext').checked = (await db.getSetting('autonext')) ?? true;
   setMode((await db.getSetting('mode')) ?? 'single');
   renderPlayers(); renderLineup(); renderSettingsForm(); updateTopStatus();
-  $('#about').innerHTML = `Version 0.1 · Erkennung läuft komplett auf dem Gerät, es werden keine Videos gespeichert oder hochgeladen.`;
+  $('#about').innerHTML = `Version ${APP_VERSION} · Erkennung läuft komplett auf dem Gerät, es werden keine Videos gespeichert oder hochgeladen.`;
 }
 
 function updateTopStatus() {
@@ -656,6 +656,21 @@ $('#btn-wipe').onclick = async () => {
 };
 
 // ---------- Start ----------
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+// Updates: Bei jedem Öffnen bzw. Zurückholen der App nach einer neuen Version suchen. Ist eine da, lädt
+// die App sich einmal selbst neu (außer mitten im Spiel, dann nur ein Hinweis).
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    if (state.engine && !state.engine.finished) { toast('Neue App-Version da – wird nach dem Spiel beim nächsten Öffnen geladen', 5000); return; }
+    reloading = true; location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    const check = () => reg.update().catch(() => {});
+    check();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+  }).catch(() => {});
+}
 load().then(() => sync.init());
 setupShare({ sync, toast, reload: () => load() });
