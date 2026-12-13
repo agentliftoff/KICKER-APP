@@ -112,3 +112,23 @@ test('Trefferquote der Schützen-Erkennung über 300 simulierte Tore', () => {
   assert.ok(ok / N > 0.85);
   assert.ok(speedErr / N < 3);
 });
+
+test('Megastatistik, Torjägerliste und Spielerprofile', () => {
+  const players = ['anna', 'ben', 'carl', 'dora'].map((id, i) => ({ id, name: id, createdAt: i }));
+  const games = Array.from({ length: 6 }, (_, i) => simulateGame(lineup, { seed: 100 + i, startedAt: 1e12 + i * 864e5 }));
+  const st = computeStats(games, players);
+  const T = st.totals;
+  assert.equal(T.games, 6);
+  assert.equal(T.gameDays, 6);
+  assert.equal(T.sideWins.A + T.sideWins.B, 6);
+  assert.ok(T.avgDurationMs > 0 && T.durationMs >= T.avgDurationMs);
+  assert.ok(T.commonResult && /^\d+:\d+$/.test(T.commonResult.score));
+  assert.equal(st.scorers.length, 4);
+  for (let i = 1; i < st.scorers.length; i++) assert.ok(st.scorers[i - 1].goals >= st.scorers[i].goals);
+  const anna = st.players.find((p) => p.id === 'anna');
+  assert.equal(anna.bestMate.id, 'ben');
+  assert.ok(['carl', 'dora'].includes(anna.nemesis.id));
+  assert.equal(anna.pos.D.games, 6);
+  assert.ok(anna.form.length === 5 && anna.form.every((r) => r === 'S' || r === 'N'));
+  assert.equal(anna.nextMilestone, 100);
+});

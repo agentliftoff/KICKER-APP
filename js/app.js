@@ -9,9 +9,13 @@ import { computeStats, careerGoalCounts, milestoneReached } from './stats.js';
 import { installAudioUnlock, unlockAudio, setSoundOptions, playGoalSound, playMilestoneSound, playSound, GOAL_SOUNDS, MILESTONE_SOUNDS } from './sounds.js';
 import { simulateGame } from './sim.js';
 import { renderStats } from './dashboard.js';
+import { Sync } from './sync.js';
+import { setupShare } from './share.js';
 
 const $ = (s) => document.querySelector(s);
 const TEAM = { A: 'Blau', B: 'Rot' };
+// Alle Änderungen an Spielern/Spielen laufen über sync: lokal speichern + (falls Gruppe verbunden) mit allen teilen.
+const sync = new Sync(db, { onChange: () => reloadData(), onStatus: (s) => { state.syncStatus = s; updateTopStatus(); } });
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
 const state = {
@@ -28,7 +32,8 @@ function toast(msg, ms = 2600) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
 }
-const nameOf = (id) => state.players.find((p) => p.id === id)?.name ?? 'Unbekannt';
+// Namen kommen jetzt auch von anderen Handys -> HTML-Sonderzeichen entfernen, da sie in innerHTML landen
+const nameOf = (id) => String(state.players.find((p) => p.id === id)?.name ?? 'Unbekannt').replace(/[<>&"'`]/g, '');
 function say(text) {
   try { if (!('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* egal */ }
 }
@@ -63,7 +68,18 @@ async function load() {
 
 function updateTopStatus() {
   const c = state.calib?.corners ? '📐 kalibriert' : '📐 nicht kalibriert';
-  $('#top-status').textContent = `${state.games.length} Spiele · ${c}`;
+  const st = state.syncStatus, icon = { ok: '☁️✓', connecting: '☁️…', offline: '☁️✕', error: '☁️⚠' }[st?.state];
+  const cloud = icon ? ` · ${icon}${st.pending ? ` ${st.pending} offen` : ''}` : '';
+  $('#top-status').textContent = `${state.games.length} Spiele · ${c}${cloud}`;
+}
+
+/** Neue Daten aus der Gruppe: Listen neu laden und die sichtbare Ansicht aktualisieren. */
+async function reloadData() {
+  state.players = (await db.allPlayers()).sort((a, b) => a.createdAt - b.createdAt);
+  state.games = await db.allGames();
+  renderPlayers(); if (!state.engine) renderLineup(); updateTopStatus();
+  if (!$('#view-stats').classList.contains('hidden')) refreshStats();
+  if (!$('#view-history').classList.contains('hidden')) renderHistory();
 }
 
 // ---------- Spieler & Aufstellung ----------
@@ -75,7 +91,7 @@ function renderPlayers() {
     li.children[1].textContent = p.name;
     li.querySelector('button').onclick = async () => {
       if (!confirm(`${p.name} entfernen? Gespeicherte Spiele bleiben erhalten.`)) return;
-      await db.deletePlayer(p.id); state.players = state.players.filter((x) => x.id !== p.id); renderPlayers(); renderLineup();
+      await sync.removePlayer(p.id); state.players = state.players.filter((x) => x.id !== p.id); renderPlayers(); renderLineup();
     };
     ul.appendChild(li);
   });
@@ -84,7 +100,7 @@ $('#player-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('#player-name').value.trim(); if (!name) return;
   const p = { id: uid(), name, createdAt: Date.now() };
-  await db.putPlayer(p); state.players.push(p); $('#player-name').value = '';
+  await sync.savePlayer(p); state.players.push(p); $('#player-name').value = '';
   renderPlayers(); renderLineup();
 });
 
@@ -219,7 +235,7 @@ function flash(team) {
 async function finishGame(winner) {
   const e = state.engine;
   const rec = e.toRecord({ id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera' });
-  await db.putGame(rec); state.games.push(rec); updateTopStatus();
+  await sync.saveGame(rec); state.games.push(rec); updateTopStatus();
   const names = `${nameOf(e.lineup[winner].D)} & ${nameOf(e.lineup[winner].O)}`;
   const b = $('#banner'); b.classList.remove('hidden');
   b.style.color = `var(--team-${winner.toLowerCase()})`;
@@ -246,7 +262,7 @@ $('#btn-abort').onclick = async () => {
   const e = state.engine;
   if (e.goals.length && confirm('Zwischenstand trotzdem speichern? (zählt nur, wenn es einen Führenden gibt)')) {
     const rec = e.toRecord({ id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', aborted: true });
-    if (rec.winner) { await db.putGame(rec); state.games.push(rec); updateTopStatus(); }
+    if (rec.winner) { await sync.saveGame(rec); state.games.push(rec); updateTopStatus(); }
   }
   state.engine = null; updateScore(); updateNames(); addTicker('Spiel abgebrochen');
 };
@@ -448,6 +464,12 @@ function refreshStats() {
 }
 
 // ---------- Verlauf ----------
+/** "Kay 3, Max 2, Eigentor Tom 1" */
+function scorerSummary(g) {
+  const n = {};
+  for (const x of g.goals) { const k = x.ownGoal ? `Eigentor ${nameOf(x.scorer)}` : x.scorer ? nameOf(x.scorer) : 'unbekannt'; n[k] = (n[k] || 0) + 1; }
+  return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') || 'keine Tore';
+}
 function renderHistory() {
   const box = $('#history'); box.innerHTML = '';
   const games = [...state.games].sort((a, b) => b.startedAt - a.startedAt);
@@ -459,13 +481,14 @@ function renderHistory() {
     d.innerHTML = `<div class="game"><div><div class="muted small">${date}${g.source === 'demo' ? ' · Demo' : ''}${g.aborted ? ' · abgebrochen' : ''}</div>
       <div><b style="color:var(--team-a)">${nameOf(g.lineup.A.D)} & ${nameOf(g.lineup.A.O)}</b> vs. <b style="color:var(--team-b)">${nameOf(g.lineup.B.D)} & ${nameOf(g.lineup.B.O)}</b></div></div>
       <div class="res">${g.score.A}:${g.score.B}</div></div>
+      <div class="game-meta muted small"><span>⏱️ ${fmtTime(g.durationMs ?? 0)} min</span><span>⚽ ${scorerSummary(g)}</span></div>
       <div class="goal-strip">${strip}</div>
       <details><summary class="small">Details</summary><ol class="small">${g.goals.map((x) => `<li>${fmtTime(x.t)} – ${goalText(x)}</li>`).join('')}</ol>
       <div class="muted small">Dauer ${fmtTime(g.durationMs)} · Höchsttempo ${g.maxSpeedKmh ?? '–'} km/h · Ballkontakte ${g.touches ?? '–'} · Ball sichtbar ${Math.round((g.ballVisibility ?? 0) * 100)}%</div>
       <button class="danger small" data-del="${g.id}">Spiel löschen</button></details>`;
     d.querySelector('[data-del]').onclick = async () => {
       if (!confirm('Spiel wirklich löschen?')) return;
-      await db.deleteGame(g.id); state.games = state.games.filter((x) => x.id !== g.id); renderHistory(); updateTopStatus();
+      await sync.removeGame(g.id); state.games = state.games.filter((x) => x.id !== g.id); renderHistory(); updateTopStatus();
     };
     box.appendChild(d);
   }
@@ -536,9 +559,15 @@ $('#btn-export').onclick = async () => {
 };
 $('#file-import').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { await db.importAll(JSON.parse(await f.text())); await load(); toast('Import fertig'); } catch (err) { toast('Import fehlgeschlagen: ' + err.message); }
+  try {
+    const data = JSON.parse(await f.text());
+    if (data?.app !== 'kicker-stats') throw new Error('Keine Kicker-Stats-Datei');
+    for (const p of data.players || []) await sync.savePlayer(p);
+    for (const g of data.games || []) await sync.saveGame(g); // gleiche IDs werden zusammengeführt
+    await load(); toast('Import fertig'); } catch (err) { toast('Import fehlgeschlagen: ' + err.message); }
 };
 $('#btn-demo').onclick = async () => {
+  if (sync.enabled) return toast('Demo-Daten gehen nur ohne verbundene Gruppe (sonst sehen alle die Fake-Spiele)', 4000);
   if (state.players.length < 4) {
     for (const name of ['Kay', 'Max', 'Tom', 'Jan'].slice(state.players.length)) {
       const p = { id: uid(), name, createdAt: Date.now() + state.players.length }; await db.putPlayer(p); state.players.push(p);
@@ -555,10 +584,12 @@ $('#btn-demo').onclick = async () => {
   renderPlayers(); renderLineup(); updateTopStatus(); toast('18 Demo-Spiele erzeugt – schau in die Statistik');
 };
 $('#btn-wipe').onclick = async () => {
-  if (!confirm('Wirklich ALLE Spieler und Spiele löschen?')) return;
+  if (!confirm(sync.enabled ? 'Alle Daten auf DIESEM Gerät löschen und die Gruppe verlassen? Die Daten der Gruppe bleiben für die anderen erhalten.' : 'Wirklich ALLE Spieler und Spiele löschen?')) return;
+  if (sync.enabled) sync.disconnect();
   await db.clear(); state.players = []; state.games = []; state.lineup = null; renderPlayers(); renderLineup(); updateTopStatus(); toast('Gelöscht');
 };
 
 // ---------- Start ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-load();
+load().then(() => sync.init());
+setupShare({ sync, toast, reload: () => load() });
