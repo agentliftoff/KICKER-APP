@@ -146,6 +146,14 @@
         <p class="muted small">Alle Daten liegen auf diesem Gerät und funktionieren auch ohne Internet. Ist eine Gruppe verbunden, werden sie zusätzlich mit den anderen geteilt. Export/Import dient als Sicherung.</p>
       </div>
       <div class="card">
+        <h2>Sounds</h2>
+        <label class="check"><input type="checkbox" id="chk-sound" checked> Bei jedem Tor einen witzigen Sound spielen (50 verschiedene, zufällig)</label>
+        <label class="check">🔈 <input type="range" id="rng-volume" min="0" max="100" value="80"> 🔊</label>
+        <div class="row wrap"><button id="btn-sound-test">🎲 Zufalls-Sound testen</button></div>
+        <p class="muted small">Bei 100, 200, 300 … Karriere-Toren eines Spielers gibt es eine besondere Fanfare. Auf dem iPhone: Wenn nichts zu hören ist, einmal auf den Bildschirm tippen und die Lautstärke-Tasten prüfen.</p>
+        <details><summary class="small">Alle Sounds anhören</summary><div id="sound-list" class="row wrap"></div></details>
+      </div>
+      <div class="card">
         <h2>Tisch & Erkennung</h2>
         <form id="settings-form" class="grid-form"></form>
         <div class="row"><button id="btn-save-settings" class="primary">Speichern</button><button id="btn-reset-settings">Standard</button></div>

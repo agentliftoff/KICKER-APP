@@ -73,3 +73,16 @@ test('Statistik: Runden, Rundensiege und alte Spiele ohne Modus', () => {
   assert.equal(anna.roundWins, st.roundTotals.sideWins.A);
   assert.equal(anna.games, games.length);
 });
+
+test('100-Tore-Fanfare: Tore aus allen Spielen einer Best-of-3-Runde zählen mit', async () => {
+  const { careerGoalCounts, milestoneReached } = await import('../js/stats.js');
+  const games = [];
+  for (let i = 0; i < 12; i++) games.push(...simulateSeries(lineup, { seed: 40 + i, startedAt: 1e12 + i * 1e7 }));
+  const n = careerGoalCounts(games);
+  const byHand = {};
+  for (const g of games) for (const x of g.goals) if (x.scorer && !x.ownGoal) byHand[x.scorer] = (byHand[x.scorer] || 0) + 1;
+  assert.deepEqual(n, byHand, 'jedes Spiel der Runde zählt für den jeweiligen Schützen');
+  assert.equal(milestoneReached(99, 100), 100);
+  assert.equal(milestoneReached(199, 200), 200);
+  assert.equal(milestoneReached(100, 101), null);
+});

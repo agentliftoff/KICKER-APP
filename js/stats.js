@@ -187,3 +187,20 @@ function awards(list) {
     { key: 'oops', icon: '🙈', title: 'Eigentor-Spezialist', unit: 'Eigentore', ...top(played, (s) => s.ownGoals) },
   ].filter((a) => a.player);
 }
+
+/** Karriere-Tore je Spieler (ohne Eigentore), aus denselben Spielen wie die Statistik (nur beendete Spiele). */
+export function careerGoalCounts(games) {
+  const n = {};
+  for (const g of games) {
+    if (!g.winner) continue;
+    for (const goal of g.goals || []) if (goal.scorer && !goal.ownGoal) n[goal.scorer] = (n[goal.scorer] || 0) + 1;
+  }
+  return n;
+}
+
+/** Liefert den erreichten Meilenstein (100, 200, …), wenn der Torstand von `before` auf `after` eine Marke überschreitet. */
+export function milestoneReached(before, after, step = 100) {
+  if (after <= before) return null;
+  const m = Math.floor(after / step) * step;
+  return m > before && m > 0 ? m : null;
+}
