@@ -60,3 +60,7 @@ export const SPECIAL_LABELS = {
   blitz:      { label: 'Blitztor', icon: '⚡', desc: 'Kurz nach dem Anstoß' },
   direkt:     { label: 'Direktabnahme', icon: '🎯', desc: 'Pass vom Mitspieler, sofort verwandelt ("Kopfball" des Kickers)' },
 };
+
+// Gemeinsame Firebase Realtime Database der Kickerrunde (nur die Adresse, kein Geheimnis:
+// geschützt wird über den nicht erratbaren Gruppencode im Einladungslink).
+export const SYNC_DB_URL = 'https://kickerlegends-781d0-default-rtdb.europe-west1.firebasedatabase.app';
