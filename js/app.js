@@ -1,0 +1,519 @@
+// UI der Kicker-Stats-App: Kamera, Kalibrierung, Live-Spiel, Setup, Statistik, Verlauf.
+
+import { db } from './db.js';
+import { DEFAULT_TABLE, DEFAULT_DETECTION, DEFAULT_SPECIALS, SPECIAL_LABELS, ROD_LAYOUT } from './config.js';
+import { tableHomography, applyHomography, computeHomography, pointInPolygon } from './geometry.js';
+import { BallTracker, sampleColor } from './tracker.js';
+import { MatchEngine } from './engine.js';
+import { computeStats } from './stats.js';
+import { simulateGame } from './sim.js';
+import { renderStats } from './dashboard.js';
+
+const $ = (s) => document.querySelector(s);
+const TEAM = { A: 'Blau', B: 'Rot' };
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+const state = {
+  players: [], games: [],
+  settings: { table: { ...DEFAULT_TABLE }, detection: { ...DEFAULT_DETECTION }, specials: { ...DEFAULT_SPECIALS } },
+  calib: null,          // { corners:[{x,y}] normiert 0..1, ball:{h,s,v} }
+  lineup: null,
+  engine: null, gameStartedAt: null,
+  running: false, calibrating: null, trail: [],
+};
+
+// ---------- Hilfen ----------
+function toast(msg, ms = 2600) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
+}
+const nameOf = (id) => state.players.find((p) => p.id === id)?.name ?? 'Unbekannt';
+function say(text) {
+  try { if (!('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* egal */ }
+}
+const fmtTime = (ms) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+// ---------- Navigation ----------
+function show(view) {
+  document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
+  $(`#view-${view}`).classList.remove('hidden');
+  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  if (view === 'stats') refreshStats();
+  if (view === 'history') renderHistory();
+  if (view === 'live') resizeOverlay();
+}
+document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
+
+// ---------- Laden ----------
+async function load() {
+  state.players = (await db.allPlayers()).sort((a, b) => a.createdAt - b.createdAt);
+  state.games = await db.allGames();
+  const s = await db.getSetting('settings');
+  if (s) state.settings = { table: { ...DEFAULT_TABLE, ...s.table }, detection: { ...DEFAULT_DETECTION, ...s.detection }, specials: { ...DEFAULT_SPECIALS, ...s.specials } };
+  state.calib = (await db.getSetting('calib')) ?? null;
+  if (state.calib?.ball) state.settings.detection.ball = state.calib.ball;
+  state.lineup = (await db.getSetting('lineup')) ?? null;
+  $('#chk-autonext').checked = (await db.getSetting('autonext')) ?? true;
+  renderPlayers(); renderLineup(); renderSettingsForm(); updateTopStatus();
+  $('#about').innerHTML = `Version 0.1 · Erkennung läuft komplett auf dem Gerät, es werden keine Videos gespeichert oder hochgeladen.`;
+}
+
+function updateTopStatus() {
+  const c = state.calib?.corners ? '📐 kalibriert' : '📐 nicht kalibriert';
+  $('#top-status').textContent = `${state.games.length} Spiele · ${c}`;
+}
+
+// ---------- Spieler & Aufstellung ----------
+function renderPlayers() {
+  const ul = $('#player-list'); ul.innerHTML = '';
+  state.players.forEach((p, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="swatch" style="background:var(--p${(i % 4) + 1})"></span><span></span><button title="Entfernen">✕</button>`;
+    li.children[1].textContent = p.name;
+    li.querySelector('button').onclick = async () => {
+      if (!confirm(`${p.name} entfernen? Gespeicherte Spiele bleiben erhalten.`)) return;
+      await db.deletePlayer(p.id); state.players = state.players.filter((x) => x.id !== p.id); renderPlayers(); renderLineup();
+    };
+    ul.appendChild(li);
+  });
+}
+$('#player-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('#player-name').value.trim(); if (!name) return;
+  const p = { id: uid(), name, createdAt: Date.now() };
+  await db.putPlayer(p); state.players.push(p); $('#player-name').value = '';
+  renderPlayers(); renderLineup();
+});
+
+const SLOTS = [['A', 'D'], ['A', 'O'], ['B', 'D'], ['B', 'O']];
+function renderLineup() {
+  if (!state.lineup || SLOTS.some(([t, p]) => !state.players.find((x) => x.id === state.lineup[t]?.[p]))) {
+    const ids = state.players.map((p) => p.id);
+    state.lineup = ids.length >= 4 ? { A: { D: ids[0], O: ids[1] }, B: { D: ids[2], O: ids[3] } } : null;
+  }
+  for (const [t, p] of SLOTS) {
+    const sel = $(`#sel-${t}${p}`); sel.innerHTML = '';
+    for (const pl of state.players) {
+      const o = document.createElement('option'); o.value = pl.id; o.textContent = pl.name;
+      if (state.lineup?.[t][p] === pl.id) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.onchange = () => { readLineup(); };
+  }
+  updateNames();
+}
+function readLineup() {
+  const l = { A: {}, B: {} };
+  for (const [t, p] of SLOTS) l[t][p] = $(`#sel-${t}${p}`).value;
+  state.lineup = l; db.setSetting('lineup', l); updateNames();
+  return l;
+}
+function updateNames() {
+  const l = state.engine?.lineup ?? state.lineup;
+  $('#name-a').textContent = l ? `${nameOf(l.A.D)} & ${nameOf(l.A.O)}` : TEAM.A;
+  $('#name-b').textContent = l ? `${nameOf(l.B.D)} & ${nameOf(l.B.O)}` : TEAM.B;
+}
+
+/** Rotation: alle 3 möglichen Paarungen reihum, Positionen und Seiten wechseln. */
+function nextLineup(prev) {
+  const ids = state.players.slice(0, 4).map((p) => p.id);
+  if (ids.length < 4) return null;
+  const [a, b, c, d] = ids;
+  const pairings = [[[a, b], [c, d]], [[a, c], [b, d]], [[a, d], [b, c]]];
+  const key = (l) => [l.A.D, l.A.O].sort().join() + '|' + [l.B.D, l.B.O].sort().join();
+  let idx = -1, flip = false;
+  if (prev) {
+    idx = pairings.findIndex(([x, y]) => [x.slice().sort().join() + '|' + y.slice().sort().join(), y.slice().sort().join() + '|' + x.slice().sort().join()].includes(key(prev)));
+    flip = prev.A.D === pairings[Math.max(idx, 0)][0][0] || prev.A.D === pairings[Math.max(idx, 0)][1][0];
+  }
+  const n = (idx + 1) % 3, [x, y] = pairings[n];
+  const round = Math.floor(state.games.length / 3) % 2 === 1;
+  const sw = flip !== round;
+  return { A: { D: sw ? x[1] : x[0], O: sw ? x[0] : x[1] }, B: { D: sw ? y[1] : y[0], O: sw ? y[0] : y[1] } };
+}
+$('#btn-rotate').onclick = () => { const l = nextLineup(state.lineup); if (!l) return toast('Mindestens 4 Spieler anlegen'); state.lineup = l; db.setSetting('lineup', l); renderLineup(); };
+$('#chk-autonext').onchange = (e) => db.setSetting('autonext', e.target.checked);
+
+$('#btn-start').onclick = () => {
+  if (state.players.length < 4) return toast('Bitte zuerst 4 Spieler anlegen');
+  const l = readLineup();
+  if (new Set(Object.values(l.A).concat(Object.values(l.B))).size < 4) return toast('Jeder Spieler darf nur einmal aufgestellt sein');
+  startGame(l);
+  show('live');
+  if (!state.running) toast('Spiel bereit – jetzt Kamera starten');
+};
+
+// ---------- Spiel ----------
+function startGame(lineup) {
+  state.engine = new MatchEngine({
+    lineup, table: state.settings.table, detection: state.settings.detection, specials: state.settings.specials, onEvent,
+  });
+  state.gameStartedAt = Date.now();
+  $('#ticker').innerHTML = '';
+  $('#banner').classList.add('hidden');
+  updateScore(); updateNames();
+  addTicker(`Anpfiff: ${nameOf(lineup.A.D)} & ${nameOf(lineup.A.O)} (Blau) gegen ${nameOf(lineup.B.D)} & ${nameOf(lineup.B.O)} (Rot)`);
+}
+
+function updateScore() {
+  const s = state.engine?.score ?? { A: 0, B: 0 };
+  $('#score-a').textContent = s.A; $('#score-b').textContent = s.B;
+}
+function addTicker(html) {
+  const li = document.createElement('li'); li.innerHTML = html;
+  $('#ticker').prepend(li);
+}
+function goalText(g) {
+  const tags = g.tags.map((t) => `${SPECIAL_LABELS[t].icon} ${SPECIAL_LABELS[t].label}`).join(', ');
+  const who = g.scorer ? nameOf(g.scorer) : 'unbekannt';
+  const how = g.ownGoal ? `Eigentor von ${who}` : `${who}${g.scorerRod ? ` (${g.scorerRod})` : ''}`;
+  const speed = g.speedKmh ? ` · ${g.speedKmh.toFixed(1)} km/h` : '';
+  const assist = g.assist ? ` · Vorlage ${nameOf(g.assist)}` : '';
+  return `<b style="color:var(--team-${g.scoringTeam.toLowerCase()})">Tor ${TEAM[g.scoringTeam]}</b>: ${how}${assist}${speed}${tags ? ` · ${tags}` : ''}${g.source === 'manual' ? ' · (manuell)' : ''}`;
+}
+
+function onEvent(ev) {
+  if (ev.type === 'goal') {
+    updateScore();
+    addTicker(`${fmtTime(ev.goal.t)} – ${goalText(ev.goal)} → ${ev.score.A}:${ev.score.B}`);
+    const g = ev.goal;
+    const special = g.tags.length ? `${SPECIAL_LABELS[g.tags[0]].label}! ` : '';
+    say(`${special}Tor für ${TEAM[g.scoringTeam]}${g.scorer && !g.ownGoal ? ` durch ${nameOf(g.scorer)}` : ''}. ${ev.score.A} zu ${ev.score.B}`);
+    flash(g.scoringTeam);
+  } else if (ev.type === 'undo') {
+    updateScore(); addTicker(`↶ Tor zurückgenommen → ${ev.score.A}:${ev.score.B}`);
+  } else if (ev.type === 'end') {
+    finishGame(ev.winner);
+  }
+}
+function flash(team) {
+  const el = $(`.team-${team.toLowerCase()} .score`);
+  el.animate([{ transform: 'scale(1.5)' }, { transform: 'scale(1)' }], { duration: 600 });
+}
+
+async function finishGame(winner) {
+  const e = state.engine;
+  const rec = e.toRecord({ id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera' });
+  await db.putGame(rec); state.games.push(rec); updateTopStatus();
+  const names = `${nameOf(e.lineup[winner].D)} & ${nameOf(e.lineup[winner].O)}`;
+  const b = $('#banner'); b.classList.remove('hidden');
+  b.style.color = `var(--team-${winner.toLowerCase()})`;
+  b.textContent = `🏆 ${names} gewinnen ${rec.score.A}:${rec.score.B}! Spiel gespeichert.`;
+  say(`Spielende. ${names} gewinnen ${rec.score[winner]} zu ${rec.score[winner === 'A' ? 'B' : 'A']}.`);
+  if ($('#chk-autonext').checked && state.players.length >= 4) {
+    const next = nextLineup(e.lineup);
+    let n = 20;
+    const tick = () => {
+      if (state.engine !== e) return;
+      if (n-- <= 0) { state.lineup = next; db.setSetting('lineup', next); renderLineup(); startGame(next); return; }
+      b.textContent = `🏆 ${names} gewinnen ${rec.score.A}:${rec.score.B}! Nächstes Spiel in ${n + 1}s: ${nameOf(next.A.D)} & ${nameOf(next.A.O)} vs. ${nameOf(next.B.D)} & ${nameOf(next.B.O)}`;
+      setTimeout(tick, 1000);
+    };
+    tick();
+  }
+}
+
+$('#btn-undo').onclick = () => state.engine?.undoLastGoal();
+$('#btn-goal-a').onclick = () => state.engine && !state.engine.finished && state.engine.manualGoal(state.lastT ?? performance.now(), 'A');
+$('#btn-goal-b').onclick = () => state.engine && !state.engine.finished && state.engine.manualGoal(state.lastT ?? performance.now(), 'B');
+$('#btn-abort').onclick = async () => {
+  if (!state.engine) return;
+  const e = state.engine;
+  if (e.goals.length && confirm('Zwischenstand trotzdem speichern? (zählt nur, wenn es einen Führenden gibt)')) {
+    const rec = e.toRecord({ id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', aborted: true });
+    if (rec.winner) { await db.putGame(rec); state.games.push(rec); updateTopStatus(); }
+  }
+  state.engine = null; updateScore(); updateNames(); addTicker('Spiel abgebrochen');
+};
+
+// ---------- Kamera & Verarbeitung ----------
+const video = $('#video'), overlay = $('#overlay'), octx = overlay.getContext('2d');
+const proc = document.createElement('canvas'), pctx = proc.getContext('2d', { willReadFrequently: true });
+const tracker = new BallTracker(state.settings.detection);
+let H = null, Hinv = null, wakeLock = null, frameSource = 'camera';
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, audio: false,
+    });
+    video.srcObject = stream; frameSource = 'camera';
+    await video.play();
+    begin();
+  } catch (err) {
+    toast('Kamera nicht verfügbar: ' + err.message + ' (HTTPS nötig, Berechtigung erteilen)', 5000);
+  }
+}
+$('#btn-camera').onclick = startCamera;
+$('#file-video').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  if (video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
+  video.src = URL.createObjectURL(f); video.loop = false; frameSource = 'file';
+  await video.play(); begin();
+};
+$('#btn-stop').onclick = stop;
+
+async function begin() {
+  state.running = true;
+  $('#stage-hint').classList.toggle('hidden', !!state.calib?.corners);
+  if (state.calib?.corners) $('#stage-hint').classList.add('hidden');
+  else $('#stage-hint').textContent = 'Jetzt „Kalibrieren“ tippen und die 4 Tischecken antippen.';
+  $('#btn-stop').classList.remove('hidden'); $('#btn-camera').classList.add('hidden');
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
+  if (!state.engine && state.lineup && state.players.length >= 4) startGame(state.lineup);
+  setupGeometry(); resizeOverlay(); loop();
+}
+function stop() {
+  state.running = false;
+  if (video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
+  video.pause();
+  wakeLock?.release?.(); wakeLock = null;
+  $('#btn-stop').classList.add('hidden'); $('#btn-camera').classList.remove('hidden');
+}
+
+function setupGeometry() {
+  if (!video.videoWidth) return;
+  const w = state.settings.detection.procWidth, h = Math.round((w * video.videoHeight) / video.videoWidth);
+  proc.width = w; proc.height = h;
+  tracker.setConfig(state.settings.detection);
+  if (!state.calib?.corners) { H = Hinv = null; tracker.setRoi(null); return; }
+  const px = state.calib.corners.map((c) => ({ x: c.x * w, y: c.y * h }));
+  H = tableHomography(px, state.settings.table);
+  const T = state.settings.table;
+  Hinv = computeHomography([{ x: 0, y: 0 }, { x: T.length, y: 0 }, { x: T.length, y: T.width }, { x: 0, y: T.width }], px);
+  // Bildbereich: Tisch + etwas Rand (damit der Ball im Tor noch kurz gesehen wird)
+  const m = 6, poly = [[-m, -m], [T.length + m, -m], [T.length + m, T.width + m], [-m, T.width + m]].map(([x, y]) => applyHomography(Hinv, { x, y }));
+  const roi = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) roi[y * w + x] = pointInPolygon({ x, y }, poly) ? 1 : 0;
+  tracker.setRoi(roi);
+}
+
+let fpsCount = 0, fpsT = performance.now(), fps = 0;
+function loop() {
+  if (!state.running) return;
+  const schedule = (cb) => (video.requestVideoFrameCallback ? video.requestVideoFrameCallback(cb) : requestAnimationFrame(() => cb(performance.now(), null)));
+  schedule((now, meta) => {
+    if (!state.running) return;
+    if (proc.width === 0 || proc.height === 0 || (proc.height !== Math.round((proc.width * video.videoHeight) / video.videoWidth))) setupGeometry();
+    // Zeitbasis: bei Videodateien die Videozeit (unabhängig von der Rechengeschwindigkeit)
+    const t = frameSource === 'file' && meta?.mediaTime != null ? meta.mediaTime * 1000 : now;
+    processFrame(t);
+    fpsCount++;
+    if (now - fpsT > 1000) { fps = fpsCount; fpsCount = 0; fpsT = now; }
+    if (video.ended) { state.running = false; $('#btn-stop').classList.add('hidden'); $('#btn-camera').classList.remove('hidden'); toast('Video zu Ende'); return; }
+    loop();
+  });
+}
+
+function processFrame(t) {
+  if (!proc.width) return;
+  state.lastT = t;
+  pctx.drawImage(video, 0, 0, proc.width, proc.height);
+  const img = pctx.getImageData(0, 0, proc.width, proc.height);
+  state.lastImg = img;
+  const hit = H ? tracker.detect(img) : null;
+  $('#ball-dot').classList.toggle('on', !!hit);
+  let tp = null;
+  if (hit) {
+    tp = applyHomography(H, hit);
+    state.trail.push({ ...hit, t }); if (state.trail.length > 20) state.trail.shift();
+  }
+  if (state.engine && H && !state.calibrating) state.engine.observe(t, tp);
+  drawOverlay(hit);
+  if (state.engine && state.engine.startedAt !== null && !state.engine.finished) {
+    $('#game-clock').textContent = `${fmtTime(t - state.engine.startedAt)} · ${fps} fps`;
+  }
+}
+
+// Overlay in Bildschirmkoordinaten (Video ist "contain" skaliert)
+function videoRect() {
+  const r = overlay.getBoundingClientRect(), vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+  const s = Math.min(r.width / vw, r.height / vh), w = vw * s, h = vh * s;
+  return { x: (r.width - w) / 2, y: (r.height - h) / 2, w, h, r };
+}
+function resizeOverlay() {
+  const r = overlay.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  overlay.width = Math.round(r.width * dpr); overlay.height = Math.round(r.height * dpr);
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resizeOverlay);
+
+function drawOverlay(hit) {
+  const vr = videoRect();
+  octx.clearRect(0, 0, vr.r.width, vr.r.height);
+  const P = (p) => ({ x: vr.x + (p.x / proc.width) * vr.w, y: vr.y + (p.y / proc.height) * vr.h }); // proc-Pixel -> Bildschirm
+  const T = state.settings.table;
+  if (Hinv) {
+    const tp = (x, y) => P(applyHomography(Hinv, { x, y }));
+    octx.lineWidth = 2; octx.strokeStyle = 'rgba(255,255,255,.7)';
+    octx.beginPath(); [[0, 0], [T.length, 0], [T.length, T.width], [0, T.width], [0, 0]].forEach(([x, y], i) => { const q = tp(x, y); i ? octx.lineTo(q.x, q.y) : octx.moveTo(q.x, q.y); }); octx.stroke();
+    T.rods.forEach((rx, i) => {
+      const team = ROD_LAYOUT[i].team;
+      octx.strokeStyle = team === 'A' ? 'rgba(51,140,237,.75)' : 'rgba(235,98,99,.75)';
+      const a = tp(rx, 0), b = tp(rx, T.width); octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
+    });
+    octx.lineWidth = 5;
+    for (const [gx, col] of [[0, '#338ced'], [T.length, '#eb6263']]) {
+      const a = tp(gx, T.width / 2 - T.goalWidth / 2), b = tp(gx, T.width / 2 + T.goalWidth / 2);
+      octx.strokeStyle = col; octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
+    }
+  }
+  if (state.trail.length > 1) {
+    octx.strokeStyle = 'rgba(255,214,0,.8)'; octx.lineWidth = 2; octx.beginPath();
+    state.trail.forEach((p, i) => { const q = P(p); i ? octx.lineTo(q.x, q.y) : octx.moveTo(q.x, q.y); }); octx.stroke();
+  }
+  if (hit) { const q = P(hit); octx.strokeStyle = '#ffd600'; octx.lineWidth = 3; octx.beginPath(); octx.arc(q.x, q.y, 12, 0, Math.PI * 2); octx.stroke(); }
+  if (state.calibrating) {
+    const pts = state.calibrating.corners;
+    octx.fillStyle = '#00e5a8'; octx.font = 'bold 14px system-ui';
+    pts.forEach((c, i) => { const q = { x: vr.x + c.x * vr.w, y: vr.y + c.y * vr.h }; octx.beginPath(); octx.arc(q.x, q.y, 7, 0, Math.PI * 2); octx.fill(); octx.fillText(String(i + 1), q.x + 9, q.y - 9); });
+  }
+}
+
+// ---------- Kalibrierung ----------
+const CAL_STEPS = [
+  'Tippe die <b>1. Ecke</b>: eine Ecke direkt neben dem Tor von <b style="color:var(--team-a)">Team Blau</b>.',
+  'Tippe die <b>2. Ecke</b>: an derselben Längsseite, neben dem Tor von <b style="color:var(--team-b)">Team Rot</b>.',
+  'Tippe die <b>3. Ecke</b>: gegenüber, ebenfalls neben dem roten Tor.',
+  'Tippe die <b>4. Ecke</b>: die letzte Ecke neben dem blauen Tor.',
+  'Lege den Ball gut sichtbar aufs Feld und <b>tippe auf den Ball</b>, damit die App seine Farbe lernt.',
+];
+$('#btn-calibrate').onclick = () => {
+  if (!state.running) return toast('Erst Kamera starten');
+  state.calibrating = { corners: [] };
+  $('#stage-hint').classList.add('hidden');
+  $('#calib-help').classList.remove('hidden'); $('#calib-help').innerHTML = `📐 ${CAL_STEPS[0]} <button id="cal-cancel">Abbrechen</button>`;
+  $('#cal-cancel').onclick = endCalibration;
+};
+function endCalibration() { state.calibrating = null; $('#calib-help').classList.add('hidden'); }
+overlay.addEventListener('pointerdown', async (e) => {
+  if (!state.calibrating) return;
+  const vr = videoRect();
+  const x = (e.clientX - vr.r.left - vr.x) / vr.w, y = (e.clientY - vr.r.top - vr.y) / vr.h;
+  if (x < 0 || x > 1 || y < 0 || y > 1) return;
+  const c = state.calibrating;
+  if (c.corners.length < 4) {
+    if (c.corners.some((q) => Math.hypot(q.x - x, q.y - y) < 0.05)) return toast('Zu nah an einer anderen Ecke');
+    c.corners.push({ x, y });
+    if (c.corners.length === 4) {
+      try { tableHomography(c.corners, state.settings.table); } catch { c.corners = []; toast('Ecken ungültig – bitte nochmal von vorn'); }
+    }
+  } else {
+    const img = state.lastImg; if (!img) return;
+    const ball = sampleColor(img, Math.round(x * img.width), Math.round(y * img.height), 2);
+    state.calib = { corners: c.corners, ball };
+    state.settings.detection.ball = ball;
+    await db.setSetting('calib', state.calib);
+    endCalibration(); setupGeometry(); updateTopStatus();
+    $('#stage-hint').classList.add('hidden');
+    toast(`Kalibriert ✓ Ballfarbe: H${Math.round(ball.h)}° S${Math.round(ball.s * 100)}% V${Math.round(ball.v * 100)}%`);
+    return;
+  }
+  $('#calib-help').innerHTML = `📐 ${CAL_STEPS[c.corners.length]} <button id="cal-cancel">Abbrechen</button>`;
+  $('#cal-cancel').onclick = endCalibration;
+});
+
+// ---------- Statistik ----------
+function refreshStats() {
+  const st = computeStats(state.games, state.players);
+  const empty = st.totals.games === 0;
+  $('#stats-empty').classList.toggle('hidden', !empty);
+  $('#stats-content').classList.toggle('hidden', empty);
+  if (!empty) renderStats(st, state.players);
+}
+
+// ---------- Verlauf ----------
+function renderHistory() {
+  const box = $('#history'); box.innerHTML = '';
+  const games = [...state.games].sort((a, b) => b.startedAt - a.startedAt);
+  if (!games.length) { box.innerHTML = '<div class="card">Noch keine Spiele.</div>'; return; }
+  for (const g of games) {
+    const d = document.createElement('div'); d.className = 'card';
+    const date = new Date(g.startedAt).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const strip = g.goals.map((x) => `<span class="${x.scoringTeam}" title="${x.scorer ? nameOf(x.scorer) : '?'}">${x.ownGoal ? '🙈' : ''}${x.scorer ? nameOf(x.scorer).slice(0, 3) : '?'}${x.tags.filter((t) => t !== 'eigentor').map((t) => SPECIAL_LABELS[t].icon).join('')}</span>`).join('');
+    d.innerHTML = `<div class="game"><div><div class="muted small">${date}${g.source === 'demo' ? ' · Demo' : ''}${g.aborted ? ' · abgebrochen' : ''}</div>
+      <div><b style="color:var(--team-a)">${nameOf(g.lineup.A.D)} & ${nameOf(g.lineup.A.O)}</b> vs. <b style="color:var(--team-b)">${nameOf(g.lineup.B.D)} & ${nameOf(g.lineup.B.O)}</b></div></div>
+      <div class="res">${g.score.A}:${g.score.B}</div></div>
+      <div class="goal-strip">${strip}</div>
+      <details><summary class="small">Details</summary><ol class="small">${g.goals.map((x) => `<li>${fmtTime(x.t)} – ${goalText(x)}</li>`).join('')}</ol>
+      <div class="muted small">Dauer ${fmtTime(g.durationMs)} · Höchsttempo ${g.maxSpeedKmh ?? '–'} km/h · Ballkontakte ${g.touches ?? '–'} · Ball sichtbar ${Math.round((g.ballVisibility ?? 0) * 100)}%</div>
+      <button class="danger small" data-del="${g.id}">Spiel löschen</button></details>`;
+    d.querySelector('[data-del]').onclick = async () => {
+      if (!confirm('Spiel wirklich löschen?')) return;
+      await db.deleteGame(g.id); state.games = state.games.filter((x) => x.id !== g.id); renderHistory(); updateTopStatus();
+    };
+    box.appendChild(d);
+  }
+}
+
+// ---------- Einstellungen ----------
+const SETTING_FIELDS = [
+  ['sec', 'Tisch'],
+  ['table', 'length', 'Spielfeldlänge (cm)'], ['table', 'width', 'Spielfeldbreite (cm)'], ['table', 'goalWidth', 'Torbreite (cm)'],
+  ['table', 'rods', 'Stangen-Positionen ab Tor Blau (cm, Komma-getrennt)'],
+  ['sec', 'Erkennung'],
+  ['detection', 'targetScore', 'Tore bis Spielende'], ['detection', 'goalLostMs', 'Ball weg für Tor (ms)'], ['detection', 'goalZone', 'Torzone (cm vor Linie)'],
+  ['detection', 'hueTol', 'Farbtoleranz (Grad)'], ['detection', 'satMin', 'Min. Sättigung (0–1)'], ['detection', 'valMin', 'Min. Helligkeit (0–1)'],
+  ['detection', 'procWidth', 'Verarbeitungsbreite (px)'], ['detection', 'minBlob', 'Ball min. Fläche (px)'], ['detection', 'maxBlob', 'Ball max. Fläche (px)'],
+  ['detection', 'rodReach', 'Reichweite Stange (cm)'], ['detection', 'kickAngle', 'Richtungsänderung für Kontakt (Grad)'],
+  ['sec', 'Sondertore'],
+  ['specials', 'hammerKmh', '🚀 Hammer ab (km/h)'], ['specials', 'snailKmh', '🐌 Schnecke unter (km/h)'], ['specials', 'blitzSec', '⚡ Blitztor innerhalb (s)'],
+  ['specials', 'gurkeWindowMs', '🥒 Gurkentor: Zeitfenster (ms)'], ['specials', 'gurkeMinTouches', '🥒 Gurkentor: min. Kontakte'], ['specials', 'directMs', '🎯 Direktabnahme: max. ms nach Pass'],
+];
+function renderSettingsForm() {
+  const f = $('#settings-form'); f.innerHTML = '';
+  for (const fld of SETTING_FIELDS) {
+    if (fld[0] === 'sec') { const d = document.createElement('div'); d.className = 'sec'; d.textContent = fld[1]; f.appendChild(d); continue; }
+    const [grp, key, label] = fld, v = state.settings[grp][key];
+    const l = document.createElement('label'); l.textContent = label;
+    const i = document.createElement('input'); i.name = `${grp}.${key}`; i.value = Array.isArray(v) ? v.join(', ') : v;
+    l.appendChild(i); f.appendChild(l);
+  }
+}
+$('#btn-save-settings').onclick = async () => {
+  for (const i of $('#settings-form').querySelectorAll('input')) {
+    const [grp, key] = i.name.split('.');
+    state.settings[grp][key] = key === 'rods' ? i.value.split(',').map(Number).filter((x) => !Number.isNaN(x)) : Number(i.value);
+  }
+  await db.setSetting('settings', state.settings); setupGeometry(); toast('Gespeichert');
+};
+$('#btn-reset-settings').onclick = async () => {
+  const ball = state.settings.detection.ball;
+  state.settings = { table: { ...DEFAULT_TABLE }, detection: { ...DEFAULT_DETECTION, ball }, specials: { ...DEFAULT_SPECIALS } };
+  await db.setSetting('settings', state.settings); renderSettingsForm(); setupGeometry(); toast('Standardwerte wiederhergestellt');
+};
+
+$('#btn-export').onclick = async () => {
+  const data = await db.exportAll();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }));
+  a.download = `kicker-stats-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+};
+$('#file-import').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try { await db.importAll(JSON.parse(await f.text())); await load(); toast('Import fertig'); } catch (err) { toast('Import fehlgeschlagen: ' + err.message); }
+};
+$('#btn-demo').onclick = async () => {
+  if (state.players.length < 4) {
+    for (const name of ['Kay', 'Max', 'Tom', 'Jan'].slice(state.players.length)) {
+      const p = { id: uid(), name, createdAt: Date.now() + state.players.length }; await db.putPlayer(p); state.players.push(p);
+    }
+  }
+  let lineup = state.lineup ?? nextLineup(null);
+  const start = Date.now() - 6 * 7 * 864e5;
+  for (let i = 0; i < 18; i++) {
+    lineup = nextLineup(lineup);
+    const strength = 0.5 + (state.players.findIndex((p) => p.id === lineup.A.O) - 1.5) * 0.08;
+    const rec = simulateGame(lineup, { seed: Date.now() % 1e6 + i, startedAt: start + Math.floor(i / 3) * 7 * 864e5 + (i % 3) * 20 * 60e3, strengthA: strength });
+    await db.putGame(rec); state.games.push(rec);
+  }
+  renderPlayers(); renderLineup(); updateTopStatus(); toast('18 Demo-Spiele erzeugt – schau in die Statistik');
+};
+$('#btn-wipe').onclick = async () => {
+  if (!confirm('Wirklich ALLE Spieler und Spiele löschen?')) return;
+  await db.clear(); state.players = []; state.games = []; state.lineup = null; renderPlayers(); renderLineup(); updateTopStatus(); toast('Gelöscht');
+};
+
+// ---------- Start ----------
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+load();

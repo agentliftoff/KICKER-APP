@@ -1,0 +1,109 @@
+# ⚽ Kicker-Stats
+
+Statistik-App für eure wöchentliche Kicker-Runde. Ein Handy (oder eine Webcam) hängt über dem Tisch,
+die App erkennt **automatisch** Tore, Torschützen, Gegentore, Schussgeschwindigkeit und Sondertore
+und speichert alles in einer Datenbank. Während des Spiels muss niemand etwas eintippen.
+
+Die App ist eine **Web-App (PWA)**: Sie läuft im Browser, lässt sich auf Android über
+„Zum Startbildschirm hinzufügen“ wie eine normale App installieren und funktioniert danach auch offline.
+Die Bildverarbeitung läuft komplett auf dem Gerät, es werden keine Videos gespeichert oder hochgeladen.
+
+## Was wird erfasst?
+
+| Kennzahl | Wie |
+|---|---|
+| Tore pro Spieler, Vorlagen | Letzter (bzw. vorletzter) Ballkontakt vor dem Tor → Stange → Spieler |
+| Gegentore pro Spieler | Zählen beim Abwehrspieler (Torwart + 2er) des Teams, das das Tor kassiert |
+| Schussgeschwindigkeit | Ballweg zwischen zwei Kamerabildern, umgerechnet über die Tischmaße (km/h) |
+| Siege, Siegquote, Serien, Zu-Null-Siege | Spielende automatisch bei 10 Toren (einstellbar) |
+| Elo-Wertung + Verlauf | Spielstärke-Ranking, berücksichtigt Gegnerstärke und Torabstand |
+| Beste Duos | Siegquote jeder Paarung |
+| Woher fallen die Tore | Tore nach Stange (Sturm, Mittelfeld, Abwehr, Torwart) |
+| Rekorde | Härtester Schuss, schnellstes Tor nach Anstoß, höchster Sieg, … |
+| Auszeichnungen | Torschützenkönig, Die Mauer, Härtester Schuss, Gurkenkönig, Vorlagengeber, Eigentor-Spezialist |
+
+### Sondertore
+
+| | Name | Regel (Schwellen unter ⚙️ „Mehr“ einstellbar) |
+|---|---|---|
+| 🥒 | Gurkentor | Chaos-Tor: viele Kontakte beider Teams plus Bande im letzten 1,5 s |
+| 🙈 | Eigentor | Letzter Kontakt kam vom verteidigenden Team |
+| 🚀 | Hammer | Schuss ≥ 30 km/h |
+| 🐌 | Schnecke | Schuss < 6 km/h |
+| 🧤 | Torwart-Tor | Direkt von der Torwart-Stange |
+| ↩️ | Bandentor | Nach dem Schuss noch über die Bande |
+| ⚡ | Blitztor | Innerhalb von 4 s nach dem Anstoß |
+| 🎯 | Direktabnahme | Pass vom Mitspieler und sofort verwandelt. Das ist die Kicker-Version vom „Kopfball“ (echte Kopfbälle gibt es mit Kickerfiguren nicht) |
+
+Wenn „Gurkentor“ bei euch etwas anderes bedeutet: Die Regeln stehen in `js/engine.js` (`_registerGoal`)
+und lassen sich leicht anpassen.
+
+## Schnellstart
+
+1. **App öffnen.** Die Kamera funktioniert im Browser nur über HTTPS. Am einfachsten:
+   GitHub Pages aktivieren (Repo → Settings → Pages → Branch `main`, Ordner `/`) und die Seite auf dem Handy in Chrome öffnen.
+   Lokal zum Ausprobieren: `npm start` und `http://localhost:8080` öffnen.
+2. **Installieren:** In Chrome auf Android ⋮ → „Zum Startbildschirm hinzufügen“.
+3. **Spieler anlegen** (Tab ⚽ Spiel): einmalig 4 Namen.
+4. **Handy über den Tisch hängen:** möglichst senkrecht von oben, ganzer Tisch inkl. beider Tore im Bild.
+   Eine günstige Handy-Halterung mit Schwanenhals oder ein Stativ mit Querarm reicht. Gleichmäßiges Licht hilft sehr.
+5. **Kalibrieren** (einmalig, solange das Handy nicht bewegt wird): 📷 Live → Kamera starten → 📐 Kalibrieren →
+   die 4 Ecken des Spielfelds antippen (Start an einer Ecke neben dem **blauen** Tor, dann an derselben Seite entlang zum roten Tor,
+   dann gegenüber, dann zurück) → zum Schluss auf den Ball tippen, damit die App seine Farbe lernt.
+6. **Spielen.** Die App zählt mit, sagt Tore per Sprachausgabe an, speichert das Spiel bei 10 Toren und startet
+   nach 20 s automatisch die nächste Paarung (alle 3 möglichen Teams reihum, Positionen wechseln).
+
+Ohne Tisch zum Ausprobieren: ⚙️ Mehr → **Demo-Daten erzeugen** (18 simulierte Spiele) und dann 📊 Statistik ansehen.
+Unter 📷 Live → **Video testen** könnt ihr auch ein aufgenommenes Video eures Tisches durch die Erkennung schicken.
+
+## Wie die Erkennung funktioniert
+
+```
+Kamerabild ─► Ball per Farbe finden ─► Pixel → Tisch-cm (Homographie aus den 4 Ecken)
+           ─► MatchEngine: Richtungswechsel an einer Stange = Ballkontakt (Stange → Team → Spieler)
+                           Ball verschwindet ≥ 0,7 s in/vor der Toröffnung = Tor
+                           schnellstes Bahnsegment nach dem letzten Kontakt = Schusstempo
+           ─► Spiel in IndexedDB speichern ─► Statistik
+```
+
+- `js/tracker.js`: Ballerkennung per Farbe (HSV) und Fleck-Suche, ohne externe Bibliotheken
+- `js/geometry.js`: Umrechnung Kamerabild ↔ Tischkoordinaten
+- `js/engine.js`: Kontakte, Tore, Schützen, Tempo, Sondertore (reine Logik, mit Node getestet)
+- `js/stats.js`: alle Kennzahlen, Elo, Rekorde, Auszeichnungen
+- `js/dashboard.js`: Dashboard (Tabellen, Balken, Elo-Verlauf als SVG)
+- `js/db.js`: Datenbank (IndexedDB) mit JSON-Export/-Import
+- `js/sim.js`: Simulator für künstliche Ballbahnen (Tests + Demo-Daten)
+- `js/app.js`: Oberfläche, Kamera, Kalibrierung
+
+Tests: `npm test`. Der Test „Trefferquote“ schickt 300 simulierte Tore durch die Erkennung
+(aktuell: Schütze 299/300 korrekt, Tempo im Schnitt 0,4 km/h daneben). Das sind **saubere Simulationsdaten**:
+Am echten Tisch wird es schlechter sein, siehe unten.
+
+## Ehrliche Grenzen (Stand MVP)
+
+- **Wer hat geschossen?** Die Kamera sieht den Ball, nicht die Hände. Der Schütze wird aus der Stange abgeleitet,
+  an der der Ball zuletzt die Richtung geändert hat, und aus der Aufstellung (Abwehr = Torwart + 2er, Sturm = 5er + 3er).
+  Deshalb braucht es vor jedem Spiel die Aufstellung. Mit der automatischen Rotation ist das ohne Eingabe erledigt,
+  solange ihr in der vorgeschlagenen Reihenfolge spielt.
+- **Harte Schüsse:** Bei 30 fps legt ein 40-km/h-Ball ~37 cm pro Bild zurück und wird unscharf. Die App fordert 60 fps an,
+  viele Handys liefern das. Sehr harte Schüsse werden ggf. nur über die Hochrechnung als Tor erkannt und im Tempo unterschätzt.
+- **Verdeckter Ball:** Wenn der Ball länger als 0,7 s unter einer Figur direkt vor dem Tor liegt, könnte das als Tor gelten.
+  Dafür gibt es unter „Korrektur“ den Knopf „Letztes Tor zurücknehmen“ (und „+ Tor“, falls eins verpasst wurde).
+- **Ballfarbe:** Ein Ball, der sich farblich klar vom Spielfeld abhebt (z.B. orange/gelb auf grün), funktioniert am besten.
+  Ein weißer Ball geht auch, ist aber anfälliger für Reflexionen und weiße Linien.
+- **Daten teilen:** Die Daten liegen im Browser des Geräts an der Kamera. Zum Teilen gibt es Export/Import (JSON).
+
+## Nächste Schritte zum Verfeinern
+
+1. **Mit echtem Video tunen:** Ein paar Spiele mit dem Handy filmen, unter „Video testen“ abspielen und die Schwellen
+   (Farbtoleranz, Torzone, „Ball weg für Tor“) anpassen. Gute Testvideos am besten im Repo unter `samples/` ablegen.
+2. **Tor-Sensoren als Absicherung:** Zwei Lichtschranken (ESP32 + IR-Sensor, ca. 15 €) in den Torkanälen
+   machen die Torerkennung praktisch fehlerfrei. Die Kamera liefert dann „nur“ noch Schütze und Tempo.
+3. **Gemeinsame Datenbank:** Kleines Backend (z.B. Supabase oder ein Node-Server mit SQLite), damit alle vier
+   die Statistik auf dem eigenen Handy sehen.
+4. **Spieler automatisch erkennen:** Wer wo steht, über farbige Armbänder oder Gesichtserkennung von einer zweiten Kamera.
+   Dann entfällt sogar die Aufstellung.
+5. **Bessere Ballerkennung:** OpenCV.js oder ein kleines ML-Modell (z.B. YOLO-nano via TensorFlow.js) statt Farbschwelle,
+   robuster bei schlechtem Licht.
+6. **Highlights:** Die letzten Sekunden vor jedem Tor als kurzes Video-Replay speichern („Tor des Abends“).
+7. **Saison-Ansicht:** Statistik pro Monat/Saison, Head-to-Head-Vergleich zweier Spieler.

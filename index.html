@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Kicker-Stats</title>
+  <meta name="theme-color" content="#14161a">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">⚽ Kicker-Stats</div>
+    <div id="top-status" class="muted small"></div>
+  </header>
+
+  <main>
+    <!-- LIVE -->
+    <section id="view-live" class="view">
+      <div class="scoreboard">
+        <div class="team team-a"><div class="tname" id="name-a">Blau</div><div class="score" id="score-a">0</div></div>
+        <div class="vs"><div id="game-clock" class="muted small">–</div><div class="dot" id="ball-dot" title="Ball sichtbar"></div></div>
+        <div class="team team-b"><div class="tname" id="name-b">Rot</div><div class="score" id="score-b">0</div></div>
+      </div>
+      <div id="banner" class="banner hidden"></div>
+      <div class="stage" id="stage">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+        <div id="stage-hint" class="stage-hint">Kamera starten, Handy mittig über den Tisch halten (Stativ/Halterung), dann einmal kalibrieren.</div>
+      </div>
+      <div class="row wrap">
+        <button id="btn-camera" class="primary">📷 Kamera starten</button>
+        <label class="btn">🎞️ Video testen<input id="file-video" type="file" accept="video/*" hidden></label>
+        <button id="btn-calibrate">📐 Kalibrieren</button>
+        <button id="btn-stop" class="hidden">⏹ Stopp</button>
+      </div>
+      <div id="calib-help" class="card hidden"></div>
+      <details class="card">
+        <summary>Korrektur (nur falls die Kamera sich irrt)</summary>
+        <div class="row wrap">
+          <button id="btn-undo">↶ Letztes Tor zurücknehmen</button>
+          <button id="btn-goal-a" class="team-a-btn">+ Tor Blau</button>
+          <button id="btn-goal-b" class="team-b-btn">+ Tor Rot</button>
+          <button id="btn-abort" class="danger">Spiel abbrechen</button>
+        </div>
+      </details>
+      <div class="card"><h3>Ticker</h3><ol id="ticker" class="ticker"></ol></div>
+    </section>
+
+    <!-- SPIEL / SETUP -->
+    <section id="view-setup" class="view hidden">
+      <div class="card">
+        <h2>Spieler</h2>
+        <ul id="player-list" class="plist"></ul>
+        <form id="player-form" class="row"><input id="player-name" placeholder="Name" maxlength="20" required><button class="primary">Hinzufügen</button></form>
+      </div>
+      <div class="card">
+        <h2>Nächstes Spiel</h2>
+        <p class="muted small">Team Blau verteidigt das Tor, das du beim Kalibrieren zuerst angetippt hast. „Abwehr“ spielt Torwart + 2er, „Sturm“ spielt 5er + 3er.</p>
+        <div class="lineup">
+          <div class="team-a-box"><h3>Blau</h3><label>Abwehr <select id="sel-AD"></select></label><label>Sturm <select id="sel-AO"></select></label></div>
+          <div class="team-b-box"><h3>Rot</h3><label>Abwehr <select id="sel-BD"></select></label><label>Sturm <select id="sel-BO"></select></label></div>
+        </div>
+        <div class="row wrap">
+          <button id="btn-rotate">🔄 Nächste Paarung vorschlagen</button>
+          <button id="btn-start" class="primary">▶ Spiel starten</button>
+        </div>
+        <label class="check"><input type="checkbox" id="chk-autonext" checked> Nach Spielende automatisch die nächste Paarung starten (keine Eingabe nötig)</label>
+      </div>
+    </section>
+
+    <!-- STATISTIK -->
+    <section id="view-stats" class="view hidden">
+      <div id="stats-empty" class="card hidden">Noch keine Spiele gespeichert. Spielt eine Runde oder erzeugt unter ⚙️ Demo-Daten.</div>
+      <div id="stats-content">
+        <div id="kpis" class="kpis"></div>
+        <div id="awards" class="awards"></div>
+        <div class="card"><h2>Rangliste</h2><div class="table-wrap"><table id="tbl-players" class="tbl"></table></div>
+          <p class="muted small">Elo: Spielstärke-Wertung (Start 1000). Gegentore zählen beim Abwehrspieler.</p></div>
+        <div class="card"><h2>Elo-Verlauf</h2><div id="chart-elo" class="chart"></div></div>
+        <div class="card"><h2>Tore pro Spieler</h2><div id="chart-goals"></div></div>
+        <div class="card"><h2>Sondertore</h2><div class="table-wrap"><table id="tbl-specials" class="tbl"></table></div><div id="special-legend" class="muted small"></div></div>
+        <div class="card"><h2>Woher fallen die Tore?</h2><div class="table-wrap"><table id="tbl-rods" class="tbl"></table></div></div>
+        <div class="card"><h2>Beste Duos</h2><div class="table-wrap"><table id="tbl-pairs" class="tbl"></table></div></div>
+        <div class="card"><h2>Rekorde</h2><ul id="records" class="records"></ul></div>
+      </div>
+    </section>
+
+    <!-- VERLAUF -->
+    <section id="view-history" class="view hidden">
+      <div id="history"></div>
+    </section>
+
+    <!-- EINSTELLUNGEN -->
+    <section id="view-settings" class="view hidden">
+      <div class="card">
+        <h2>Daten</h2>
+        <div class="row wrap">
+          <button id="btn-export">⬇️ Export (JSON)</button>
+          <label class="btn">⬆️ Import<input id="file-import" type="file" accept="application/json" hidden></label>
+          <button id="btn-demo">🎲 Demo-Daten erzeugen</button>
+          <button id="btn-wipe" class="danger">Alles löschen</button>
+        </div>
+        <p class="muted small">Alle Daten liegen in der Datenbank dieses Browsers (IndexedDB). Mit Export/Import könnt ihr sie sichern oder auf ein anderes Handy übertragen.</p>
+      </div>
+      <div class="card">
+        <h2>Tisch & Erkennung</h2>
+        <form id="settings-form" class="grid-form"></form>
+        <div class="row"><button id="btn-save-settings" class="primary">Speichern</button><button id="btn-reset-settings">Standard</button></div>
+      </div>
+      <div class="card muted small" id="about"></div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-view="live" class="active">📷<span>Live</span></button>
+    <button data-view="setup">⚽<span>Spiel</span></button>
+    <button data-view="stats">📊<span>Statistik</span></button>
+    <button data-view="history">📜<span>Verlauf</span></button>
+    <button data-view="settings">⚙️<span>Mehr</span></button>
+  </nav>
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

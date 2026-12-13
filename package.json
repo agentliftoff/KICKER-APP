@@ -1,0 +1,11 @@
+{
+  "name": "kicker-stats",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Kicker-Statistik-App mit automatischer Kamera-Erkennung (PWA)",
+  "scripts": {
+    "start": "npx --yes http-server -c-1 -p 8080 .",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

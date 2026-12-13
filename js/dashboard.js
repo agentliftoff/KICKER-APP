@@ -1,0 +1,99 @@
+// Dashboard-Darstellung (reines DOM/SVG, keine externen Bibliotheken -> funktioniert offline).
+
+import { SPECIAL_LABELS } from './config.js';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pct = (x) => `${Math.round(x * 100)}%`;
+const f1 = (x) => (x == null ? '–' : x.toFixed(1));
+const dateStr = (t) => new Date(t).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: '2-digit' });
+
+export function renderStats(st, players) {
+  const colorOf = (id) => `var(--p${(players.findIndex((p) => p.id === id) % 4) + 1})`;
+  const nameOf = (id) => players.find((p) => p.id === id)?.name ?? '?';
+  const P = st.players.filter((p) => p.games > 0);
+
+  // KPIs
+  const specialsTotal = Object.values(st.totals.specials).reduce((a, b) => a + b, 0);
+  $('#kpis').innerHTML = [
+    ['Spiele', st.totals.games], ['Tore', st.totals.goals],
+    ['Ø Torschuss', st.totals.avgSpeed ? `${f1(st.totals.avgSpeed)} km/h` : '–'],
+    ['Härtester Schuss', st.records.fastestGoal ? `${f1(st.records.fastestGoal.speedKmh)} km/h` : '–'],
+    ['Sondertore', specialsTotal],
+  ].map(([l, v]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('');
+
+  // Auszeichnungen
+  $('#awards').innerHTML = st.awards.map((a) => `<div class="award"><div class="i">${a.icon}</div><div class="t">${a.title}</div>
+    <div class="n">${esc(a.player.name)}</div><div class="v muted">${a.digits ? a.value.toFixed(a.digits) : a.value} ${a.unit}</div></div>`).join('');
+
+  // Rangliste
+  const streak = (s) => (s > 0 ? `${s}× S` : s < 0 ? `${-s}× N` : '–');
+  $('#tbl-players').innerHTML = `<thead><tr><th>Spieler</th><th>Elo</th><th>Spiele</th><th>Siege</th><th>Tore</th><th>Tore/Spiel</th><th>Vorlagen</th><th>Eigentore</th><th>Gegentore</th><th>Gegentore/Abwehrspiel</th><th>Ø Schuss</th><th>Max Schuss</th><th>Serie</th><th>Zu-Null-Siege</th></tr></thead><tbody>${
+    P.map((p) => `<tr><td><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)}</td><td><b>${p.elo}</b></td><td>${p.games}</td><td>${p.wins} (${pct(p.winRate)})</td><td>${p.goals}</td><td>${f1(p.goalsPerGame)}</td><td>${p.assists}</td><td>${p.ownGoals}</td><td>${p.conceded}</td><td>${f1(p.concededPerDefGame)}</td><td>${f1(p.avgShot)}</td><td>${f1(p.maxShot || null)}</td><td>${streak(p.streak)}</td><td>${p.shutoutWins}</td></tr>`).join('')}</tbody>`;
+
+  // Tore pro Spieler: Balken (Tore + schraffierte Eigentore)
+  const maxG = Math.max(1, ...P.map((p) => p.goals + p.ownGoals));
+  $('#chart-goals').innerHTML = `<div class="legend"><span><span class="swatch" style="background:var(--muted)"></span>Tore (Farbe = Spieler)</span><span><span class="swatch" style="background:repeating-linear-gradient(135deg,var(--muted) 0 2px,transparent 2px 4px)"></span>Eigentore</span></div>
+    <div class="bars">${[...P].sort((a, b) => b.goals - a.goals).map((p) => `<div class="bar-row" title="${esc(p.name)}: ${p.goals} Tore, ${p.ownGoals} Eigentore">
+      <div>${esc(p.name)}</div><div class="track"><div class="seg" style="width:${(p.goals / maxG) * 100}%;background:${colorOf(p.id)}"></div>${p.ownGoals ? `<div class="seg own" style="width:${(p.ownGoals / maxG) * 100}%"></div>` : ''}</div>
+      <div class="val">${p.goals}${p.ownGoals ? ` +${p.ownGoals}` : ''}</div></div>`).join('')}</div>`;
+
+  // Sondertore-Matrix
+  const keys = Object.keys(SPECIAL_LABELS);
+  $('#tbl-specials').innerHTML = `<thead><tr><th>Spieler</th>${keys.map((k) => `<th title="${SPECIAL_LABELS[k].desc}">${SPECIAL_LABELS[k].icon} ${SPECIAL_LABELS[k].label}</th>`).join('')}</tr></thead><tbody>${
+    P.map((p) => `<tr><td>${esc(p.name)}</td>${keys.map((k) => `<td>${p.specials[k] || '·'}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  $('#special-legend').innerHTML = keys.map((k) => `${SPECIAL_LABELS[k].icon} <b>${SPECIAL_LABELS[k].label}</b>: ${SPECIAL_LABELS[k].desc}`).join(' · ');
+
+  // Tore nach Stange
+  const rods = ['Sturm', 'Mittelfeld', 'Abwehr', 'Torwart'];
+  $('#tbl-rods').innerHTML = `<thead><tr><th>Spieler</th>${rods.map((r) => `<th>${r}</th>`).join('')}</tr></thead><tbody>${
+    P.map((p) => `<tr><td>${esc(p.name)}</td>${rods.map((r) => `<td>${p.rods[r] || '·'}</td>`).join('')}</tr>`).join('')}</tbody>`;
+
+  // Duos
+  $('#tbl-pairs').innerHTML = `<thead><tr><th>Duo</th><th>Spiele</th><th>Siege</th><th>Quote</th><th>Tore</th><th>Gegentore</th></tr></thead><tbody>${
+    st.pairs.map((d) => `<tr><td>${esc(nameOf(d.ids[0]))} & ${esc(nameOf(d.ids[1]))}</td><td>${d.games}</td><td>${d.wins}</td><td>${pct(d.winRate)}</td><td>${d.goalsFor}</td><td>${d.goalsAgainst}</td></tr>`).join('')}</tbody>`;
+
+  // Rekorde
+  const r = st.records, rec = [];
+  if (r.fastestGoal) rec.push(`🚀 Härtester Torschuss: <b>${f1(r.fastestGoal.speedKmh)} km/h</b> von ${esc(nameOf(r.fastestGoal.scorer))} (${dateStr(r.fastestGoal.at)})`);
+  if (r.quickestGoal) rec.push(`⚡ Schnellstes Tor nach Anstoß: <b>${f1(r.quickestGoal.rallyMs / 1000)} s</b> von ${esc(nameOf(r.quickestGoal.scorer))} (${dateStr(r.quickestGoal.at)})`);
+  if (r.mostGoalsInGame) rec.push(`🎯 Meiste Tore in einem Spiel: <b>${r.mostGoalsInGame.n}</b> von ${esc(nameOf(r.mostGoalsInGame.player))} (${dateStr(r.mostGoalsInGame.at)})`);
+  if (r.biggestWin) rec.push(`💥 Höchster Sieg: <b>${r.biggestWin.score.A}:${r.biggestWin.score.B}</b> (${dateStr(r.biggestWin.at)})`);
+  if (r.longestGame) rec.push(`⏱️ Längstes Spiel: <b>${Math.round(r.longestGame.durationMs / 60000)} min</b> (${dateStr(r.longestGame.at)})`);
+  $('#records').innerHTML = rec.map((x) => `<li>${x}</li>`).join('');
+
+  renderEloChart($('#chart-elo'), P, colorOf);
+}
+
+function renderEloChart(el, P, colorOf) {
+  const series = P.filter((p) => p.eloHistory.length).map((p) => ({ p, pts: [{ i: 0, elo: 1000 }, ...p.eloHistory.map((h, i) => ({ i: i + 1, elo: h.elo, t: h.t }))] }));
+  if (!series.length) { el.innerHTML = ''; return; }
+  const W = 640, H = 240, m = { l: 40, r: 70, t: 10, b: 24 };
+  const maxI = Math.max(...series.map((s) => s.pts.length - 1), 1);
+  const all = series.flatMap((s) => s.pts.map((x) => x.elo));
+  const lo = Math.floor((Math.min(...all) - 10) / 50) * 50, hi = Math.ceil((Math.max(...all) + 10) / 50) * 50;
+  const X = (i) => m.l + (i / maxI) * (W - m.l - m.r), Y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
+  let grid = '';
+  for (let v = lo; v <= hi; v += 50) grid += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v}</text>`;
+  grid += `<text x="${(m.l + W - m.r) / 2}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--muted)">Spiele</text>`;
+  // Direkte Beschriftung am Linienende, Überlappungen auseinanderschieben
+  const ends = series.map((s) => ({ s, y: Y(s.pts[s.pts.length - 1].elo) })).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+  const lines = series.map((s) => `<polyline fill="none" stroke="${colorOf(s.p.id)}" stroke-width="2" stroke-linejoin="round" points="${s.pts.map((x) => `${X(x.i)},${Y(x.elo)}`).join(' ')}"/>`).join('');
+  const labels = ends.map((e) => `<text x="${W - m.r + 6}" y="${e.y + 4}" font-size="12" fill="var(--text)">${esc(e.s.p.name)} ${e.s.p.elo}</text>`).join('');
+  el.style.position = 'relative';
+  el.innerHTML = `<div class="legend">${series.map((s) => `<span><span class="swatch" style="background:${colorOf(s.p.id)}"></span>${esc(s.p.name)}</span>`).join('')}</div>
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Elo-Verlauf je Spieler">${grid}${lines}${labels}<line class="cross" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/></svg><div class="tip hidden"></div>`;
+  const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), cross = el.querySelector('.cross');
+  svg.addEventListener('pointermove', (ev) => {
+    const r = svg.getBoundingClientRect(), x = ((ev.clientX - r.left) / r.width) * W;
+    const i = Math.max(0, Math.min(maxI, Math.round(((x - m.l) / (W - m.l - m.r)) * maxI)));
+    cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible');
+    const rows = series.map((s) => { const pt = s.pts[Math.min(i, s.pts.length - 1)]; return { s, pt }; }).sort((a, b) => b.pt.elo - a.pt.elo);
+    tip.innerHTML = `<b>Nach Spiel ${i}</b><br>${rows.map(({ s, pt }) => `<span class="swatch" style="background:${colorOf(s.p.id)}"></span> ${esc(s.p.name)}: ${pt.elo}`).join('<br>')}`;
+    tip.classList.remove('hidden');
+    const px = (X(i) / W) * r.width;
+    tip.style.left = `${Math.min(px + 12, r.width - 150)}px`; tip.style.top = '30px';
+  });
+  svg.addEventListener('pointerleave', () => { tip.classList.add('hidden'); cross.setAttribute('visibility', 'hidden'); });
+}
