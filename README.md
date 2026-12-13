@@ -56,6 +56,20 @@ und lassen sich leicht anpassen.
 Ohne Tisch zum Ausprobieren: ⚙️ Mehr → **Demo-Daten erzeugen** (18 simulierte Spiele) und dann 📊 Statistik ansehen.
 Unter 📷 Live → **Video testen** könnt ihr auch ein aufgenommenes Video eures Tisches durch die Erkennung schicken.
 
+## Tor-Sounds
+
+Bei jedem Tor spielt die App zufällig einen von **50 witzigen Sounds** (Pupser, Kuh, Tatütata, Traurige Posaune,
+Karnevals-Tusch, …; jeder höchstens 5 Sekunden), erst wenn alle 50 einmal dran waren, wiederholt sich einer.
+Erreicht ein Spieler **100, 200, 300 … Karriere-Tore**, gibt es stattdessen eine besondere Fanfare
+(jeder 1000er bekommt den Pokal-Gong) und eine Ansage. Danach folgt wie gewohnt die Sprachansage.
+
+- Ein/aus, Lautstärke und alle Sounds zum Probehören: ⚙️ Mehr → **Sounds**.
+- Die Sounds werden live im Gerät erzeugt (Web Audio, `js/sound-library.js`). Es gibt keine Audiodateien,
+  also keine Lizenzfragen und nichts zum Herunterladen; alles eigene Synthese, frei nutzbar.
+- iPhone/iPad: Safari erlaubt Ton erst nach einer Berührung. Das passiert automatisch beim ersten Tippen
+  (z. B. auf „Kamera starten“). Ab iOS 17 spielt die App auch bei eingeschaltetem Stummschalter.
+- Karriere-Tore zählen alle gespeicherten, beendeten Spiele plus das laufende Spiel (ohne Eigentore).
+
 ## Wie die Erkennung funktioniert
 
 ```

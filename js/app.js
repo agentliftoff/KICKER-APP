@@ -5,7 +5,8 @@ import { DEFAULT_TABLE, DEFAULT_DETECTION, DEFAULT_SPECIALS, SPECIAL_LABELS, ROD
 import { tableHomography, applyHomography, computeHomography, pointInPolygon } from './geometry.js';
 import { BallTracker, sampleColor } from './tracker.js';
 import { MatchEngine } from './engine.js';
-import { computeStats } from './stats.js';
+import { computeStats, careerGoalCounts, milestoneReached } from './stats.js';
+import { installAudioUnlock, unlockAudio, setSoundOptions, playGoalSound, playMilestoneSound, playSound, GOAL_SOUNDS, MILESTONE_SOUNDS } from './sounds.js';
 import { simulateGame } from './sim.js';
 import { renderStats } from './dashboard.js';
 
@@ -53,6 +54,8 @@ async function load() {
   state.calib = (await db.getSetting('calib')) ?? null;
   if (state.calib?.ball) state.settings.detection.ball = state.calib.ball;
   state.lineup = (await db.getSetting('lineup')) ?? null;
+  const snd = { enabled: true, volume: 0.8, ...(await db.getSetting('sound')) };
+  setSoundOptions(snd); $('#chk-sound').checked = snd.enabled; $('#rng-volume').value = Math.round(snd.volume * 100);
   $('#chk-autonext').checked = (await db.getSetting('autonext')) ?? true;
   renderPlayers(); renderLineup(); renderSettingsForm(); updateTopStatus();
   $('#about').innerHTML = `Version 0.1 · Erkennung läuft komplett auf dem Gerät, es werden keine Videos gespeichert oder hochgeladen.`;
@@ -178,13 +181,35 @@ function onEvent(ev) {
     addTicker(`${fmtTime(ev.goal.t)} – ${goalText(ev.goal)} → ${ev.score.A}:${ev.score.B}`);
     const g = ev.goal;
     const special = g.tags.length ? `${SPECIAL_LABELS[g.tags[0]].label}! ` : '';
-    say(`${special}Tor für ${TEAM[g.scoringTeam]}${g.scorer && !g.ownGoal ? ` durch ${nameOf(g.scorer)}` : ''}. ${ev.score.A} zu ${ev.score.B}`);
+    const milestone = goalMilestone(g);
+    let soundSec;
+    if (milestone) {
+      soundSec = playMilestoneSound(milestone);
+      addTicker(`🎉 <b>${nameOf(g.scorer)}</b> hat das <b>${milestone}. Tor</b> geschossen!`);
+      celebrate(`🎉 ${nameOf(g.scorer)}: ${milestone} Tore!`);
+    } else soundSec = playGoalSound();
+    // Ansage erst nach dem Sound, damit sich beides nicht überlagert
+    setTimeout(() => {
+      if (milestone) say(`Wahnsinn! ${nameOf(g.scorer)} hat ${milestone} Tore geschossen!`);
+      say(`${special}Tor für ${TEAM[g.scoringTeam]}${g.scorer && !g.ownGoal ? ` durch ${nameOf(g.scorer)}` : ''}. ${ev.score.A} zu ${ev.score.B}`);
+    }, soundSec * 1000);
     flash(g.scoringTeam);
   } else if (ev.type === 'undo') {
     updateScore(); addTicker(`↶ Tor zurückgenommen → ${ev.score.A}:${ev.score.B}`);
   } else if (ev.type === 'end') {
     finishGame(ev.winner);
   }
+}
+/** Karriere-Meilenstein (100, 200, …) des Torschützen? Zählt gespeicherte Spiele + laufendes Spiel. */
+function goalMilestone(g) {
+  if (!g.scorer || g.ownGoal) return null;
+  const inGame = state.engine.goals.filter((x) => x.scorer === g.scorer && !x.ownGoal).length;
+  const after = (careerGoalCounts(state.games)[g.scorer] || 0) + inGame;
+  return milestoneReached(after - 1, after);
+}
+function celebrate(text) {
+  const b = $('#banner'); b.classList.remove('hidden'); b.style.color = 'var(--accent)'; b.textContent = text;
+  setTimeout(() => { if (b.textContent === text) b.classList.add('hidden'); }, 8000);
 }
 function flash(team) {
   const el = $(`.team-${team.toLowerCase()} .score`);
@@ -482,6 +507,26 @@ $('#btn-reset-settings').onclick = async () => {
   state.settings = { table: { ...DEFAULT_TABLE }, detection: { ...DEFAULT_DETECTION, ball }, specials: { ...DEFAULT_SPECIALS } };
   await db.setSetting('settings', state.settings); renderSettingsForm(); setupGeometry(); toast('Standardwerte wiederhergestellt');
 };
+
+// ---------- Sounds ----------
+installAudioUnlock();
+const saveSound = () => {
+  const o = { enabled: $('#chk-sound').checked, volume: Number($('#rng-volume').value) / 100 };
+  setSoundOptions(o); db.setSetting('sound', o);
+};
+$('#chk-sound').onchange = saveSound;
+$('#rng-volume').onchange = saveSound;
+$('#btn-sound-test').onclick = () => { unlockAudio(); playGoalSound(); };
+{
+  const box = $('#sound-list');
+  const add = (s, label) => {
+    const b = document.createElement('button'); b.className = 'small'; b.textContent = label;
+    b.onclick = () => { unlockAudio(); playSound(s, { force: true }); };
+    box.appendChild(b);
+  };
+  GOAL_SOUNDS.forEach((s, i) => add(s, `${i + 1}. ${s.name}`));
+  MILESTONE_SOUNDS.forEach((s) => add(s, `🎉 ${s.name}`));
+}
 
 $('#btn-export').onclick = async () => {
   const data = await db.exportAll();
