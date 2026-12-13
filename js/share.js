@@ -2,6 +2,7 @@
 // und "App installieren" (Android-Installationsknopf, iPhone-Anleitung).
 
 import { newGroupCode, makeInviteLink, parseInvite, normalizeUrl } from './sync.js';
+import { SYNC_DB_URL } from './config.js';
 
 const $ = (s) => document.querySelector(s);
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -29,6 +30,7 @@ export function setupShare({ sync, toast, reload }) {
   const prevStatus = sync.onStatus;
   sync.onStatus = (st) => { prevStatus(st); render(st); };
   render();
+  if (SYNC_DB_URL) $('#sync-url').value = SYNC_DB_URL;
 
   async function join(cfg) {
     const hasLocal = (await sync.store.allGames()).length + (await sync.store.allPlayers()).length > 0;
