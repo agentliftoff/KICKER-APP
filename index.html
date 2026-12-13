@@ -26,10 +26,11 @@
     <!-- LIVE -->
     <section id="view-live" class="view">
       <div class="scoreboard">
-        <div class="team team-a"><div class="tname" id="name-a">Blau</div><div class="score" id="score-a">0</div></div>
+        <div class="team team-a"><div class="tlabel">Schwarz</div><div class="tname" id="name-a">Schwarz</div><div class="score" id="score-a">0</div></div>
         <div class="vs"><div id="game-clock" class="muted small">–</div><div class="dot" id="ball-dot" title="Ball sichtbar"></div></div>
-        <div class="team team-b"><div class="tname" id="name-b">Rot</div><div class="score" id="score-b">0</div></div>
+        <div class="team team-b"><div class="tlabel">Weiß</div><div class="tname" id="name-b">Weiß</div><div class="score" id="score-b">0</div></div>
       </div>
+      <div id="series-bar" class="series-bar hidden"></div>
       <div id="banner" class="banner hidden"></div>
       <div class="stage" id="stage">
         <video id="video" playsinline muted></video>
@@ -47,8 +48,8 @@
         <summary>Korrektur (nur falls die Kamera sich irrt)</summary>
         <div class="row wrap">
           <button id="btn-undo">↶ Letztes Tor zurücknehmen</button>
-          <button id="btn-goal-a" class="team-a-btn">+ Tor Blau</button>
-          <button id="btn-goal-b" class="team-b-btn">+ Tor Rot</button>
+          <button id="btn-goal-a" class="team-a-btn">+ Tor Schwarz</button>
+          <button id="btn-goal-b" class="team-b-btn">+ Tor Weiß</button>
           <button id="btn-abort" class="danger">Spiel abbrechen</button>
         </div>
       </details>
@@ -64,16 +65,20 @@
       </div>
       <div class="card">
         <h2>Nächstes Spiel</h2>
-        <p class="muted small">Team Blau verteidigt das Tor, das du beim Kalibrieren zuerst angetippt hast. „Abwehr“ spielt Torwart + 2er, „Sturm“ spielt 5er + 3er.</p>
+        <div class="mode">
+          <label><input type="radio" name="mode" value="single" checked><span><b>Einzelspiel</b><span class="muted small">Ein Spiel bis 10 Tore</span></span></label>
+          <label><input type="radio" name="mode" value="bo3"><span><b>Best of 3</b><span class="muted small">Wer zuerst 2 Spiele gewinnt. Nach jedem Spiel tauschen vorne und hinten.</span></span></label>
+        </div>
+        <p class="muted small">Ein Spiel gewinnt, wer zuerst 10 Tore hat (10:9 reicht). Team Schwarz verteidigt das Tor, das du beim Kalibrieren zuerst angetippt hast. „Hinten“ spielt Tor + Abwehr, „Vorne“ spielt Mittelfeld + Sturm.</p>
         <div class="lineup">
-          <div class="team-a-box"><h3>Blau</h3><label>Abwehr <select id="sel-AD"></select></label><label>Sturm <select id="sel-AO"></select></label></div>
-          <div class="team-b-box"><h3>Rot</h3><label>Abwehr <select id="sel-BD"></select></label><label>Sturm <select id="sel-BO"></select></label></div>
+          <div class="team-a-box"><h3>Schwarz</h3><label>Hinten (Tor + Abwehr) <select id="sel-AD"></select></label><label>Vorne (Mittelfeld + Sturm) <select id="sel-AO"></select></label></div>
+          <div class="team-b-box"><h3>Weiß</h3><label>Hinten (Tor + Abwehr) <select id="sel-BD"></select></label><label>Vorne (Mittelfeld + Sturm) <select id="sel-BO"></select></label></div>
         </div>
         <div class="row wrap">
           <button id="btn-rotate">🔄 Nächste Paarung vorschlagen</button>
           <button id="btn-start" class="primary">▶ Spiel starten</button>
         </div>
-        <label class="check"><input type="checkbox" id="chk-autonext" checked> Nach Spielende automatisch die nächste Paarung starten (keine Eingabe nötig)</label>
+        <label class="check"><input type="checkbox" id="chk-autonext" checked> Nach einem Einzelspiel bzw. nach einer Best-of-3-Runde automatisch die nächste Paarung starten (keine Eingabe nötig). Innerhalb einer Best-of-3-Runde startet das nächste Spiel immer automatisch mit getauschten Positionen.</label>
       </div>
     </section>
 
@@ -84,6 +89,7 @@
         <div id="kpis" class="kpis"></div>
         <div id="awards" class="awards"></div>
         <div class="card"><h2>🌍 Megastatistik (alle Spiele)</h2><div id="mega" class="mega"></div></div>
+        <div class="card"><h2>🏆 Best of 3</h2><div id="rounds"></div></div>
         <div class="card"><h2>⚽ Torjägerliste</h2><div class="table-wrap"><table id="tbl-scorers" class="tbl"></table></div></div>
         <div class="card"><h2>Rangliste</h2><div class="table-wrap"><table id="tbl-players" class="tbl"></table></div>
           <p class="muted small">Elo: Spielstärke-Wertung (Start 1000). Gegentore zählen beim Abwehrspieler.</p></div>
@@ -138,6 +144,14 @@
           <button id="btn-wipe" class="danger">Alles löschen</button>
         </div>
         <p class="muted small">Alle Daten liegen auf diesem Gerät und funktionieren auch ohne Internet. Ist eine Gruppe verbunden, werden sie zusätzlich mit den anderen geteilt. Export/Import dient als Sicherung.</p>
+      </div>
+      <div class="card">
+        <h2>Sounds</h2>
+        <label class="check"><input type="checkbox" id="chk-sound" checked> Bei jedem Tor einen witzigen Sound spielen (50 verschiedene, zufällig)</label>
+        <label class="check">🔈 <input type="range" id="rng-volume" min="0" max="100" value="80"> 🔊</label>
+        <div class="row wrap"><button id="btn-sound-test">🎲 Zufalls-Sound testen</button></div>
+        <p class="muted small">Bei 100, 200, 300 … Karriere-Toren eines Spielers gibt es eine besondere Fanfare. Auf dem iPhone: Wenn nichts zu hören ist, einmal auf den Bildschirm tippen und die Lautstärke-Tasten prüfen.</p>
+        <details><summary class="small">Alle Sounds anhören</summary><div id="sound-list" class="row wrap"></div></details>
       </div>
       <div class="card">
         <h2>Tisch & Erkennung</h2>

@@ -5,14 +5,15 @@ import { DEFAULT_TABLE, DEFAULT_DETECTION, DEFAULT_SPECIALS, SPECIAL_LABELS, ROD
 import { tableHomography, applyHomography, computeHomography, pointInPolygon } from './geometry.js';
 import { BallTracker, sampleColor } from './tracker.js';
 import { MatchEngine } from './engine.js';
-import { computeStats } from './stats.js';
-import { simulateGame } from './sim.js';
+import { computeStats, careerGoalCounts, milestoneReached } from './stats.js';
+import { installAudioUnlock, unlockAudio, setSoundOptions, playGoalSound, playMilestoneSound, playSound, GOAL_SOUNDS, MILESTONE_SOUNDS } from './sounds.js';
+import { simulateGame, simulateSeries } from './sim.js';
 import { renderStats } from './dashboard.js';
 import { Sync } from './sync.js';
 import { setupShare } from './share.js';
+import { TEAM, WIN_SCORE, MODES, createSeries, recordSeriesGame, lineupForGame, seriesTag, collectRounds } from './series.js';
 
 const $ = (s) => document.querySelector(s);
-const TEAM = { A: 'Blau', B: 'Rot' };
 // Alle Änderungen an Spielern/Spielen laufen über sync: lokal speichern + (falls Gruppe verbunden) mit allen teilen.
 const sync = new Sync(db, { onChange: () => reloadData(), onStatus: (s) => { state.syncStatus = s; updateTopStatus(); } });
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -22,6 +23,8 @@ const state = {
   settings: { table: { ...DEFAULT_TABLE }, detection: { ...DEFAULT_DETECTION }, specials: { ...DEFAULT_SPECIALS } },
   calib: null,          // { corners:[{x,y}] normiert 0..1, ball:{h,s,v} }
   lineup: null,
+  mode: 'single',       // 'single' = Einzelspiel, 'bo3' = Best of 3 (wird bei jedem Spielstart gewählt)
+  series: null,         // laufende Best-of-3-Runde
   engine: null, gameStartedAt: null,
   running: false, calibrating: null, trail: [],
 };
@@ -58,7 +61,10 @@ async function load() {
   state.calib = (await db.getSetting('calib')) ?? null;
   if (state.calib?.ball) state.settings.detection.ball = state.calib.ball;
   state.lineup = (await db.getSetting('lineup')) ?? null;
+  const snd = { enabled: true, volume: 0.8, ...(await db.getSetting('sound')) };
+  setSoundOptions(snd); $('#chk-sound').checked = snd.enabled; $('#rng-volume').value = Math.round(snd.volume * 100);
   $('#chk-autonext').checked = (await db.getSetting('autonext')) ?? true;
+  setMode((await db.getSetting('mode')) ?? 'single');
   renderPlayers(); renderLineup(); renderSettingsForm(); updateTopStatus();
   $('#about').innerHTML = `Version 0.1 · Erkennung läuft komplett auf dem Gerät, es werden keine Videos gespeichert oder hochgeladen.`;
 }
@@ -126,8 +132,22 @@ function readLineup() {
 }
 function updateNames() {
   const l = state.engine?.lineup ?? state.lineup;
-  $('#name-a').textContent = l ? `${nameOf(l.A.D)} & ${nameOf(l.A.O)}` : TEAM.A;
-  $('#name-b').textContent = l ? `${nameOf(l.B.D)} & ${nameOf(l.B.O)}` : TEAM.B;
+  $('#name-a').textContent = l ? `hinten ${nameOf(l.A.D)} · vorne ${nameOf(l.A.O)}` : TEAM.A;
+  $('#name-b').textContent = l ? `hinten ${nameOf(l.B.D)} · vorne ${nameOf(l.B.O)}` : TEAM.B;
+}
+const teamNames = (l, t) => `${nameOf(l[t].D)} & ${nameOf(l[t].O)}`;
+
+// ---------- Spielmodus: Einzelspiel / Best of 3 ----------
+function setMode(m) {
+  state.mode = MODES[m] ? m : 'single';
+  document.querySelectorAll('input[name="mode"]').forEach((r) => { r.checked = r.value === state.mode; });
+}
+document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', () => { setMode(r.value); db.setSetting('mode', state.mode); }));
+function updateSeriesBar() {
+  const bar = $('#series-bar'), s = state.series;
+  bar.classList.toggle('hidden', !s);
+  if (!s) return;
+  bar.innerHTML = `Best of 3 · Spiel ${s.gameNo} · Runde <span class="pill-A">${TEAM.A} ${s.wins.A}</span> : <span class="pill-B">${s.wins.B} ${TEAM.B}</span>`;
 }
 
 /** Rotation: alle 3 möglichen Paarungen reihum, Positionen und Seiten wechseln. */
@@ -154,7 +174,8 @@ $('#btn-start').onclick = () => {
   if (state.players.length < 4) return toast('Bitte zuerst 4 Spieler anlegen');
   const l = readLineup();
   if (new Set(Object.values(l.A).concat(Object.values(l.B))).size < 4) return toast('Jeder Spieler darf nur einmal aufgestellt sein');
-  startGame(l);
+  state.series = state.mode === 'bo3' ? createSeries(uid(), l) : null;
+  startGame(state.series ? lineupForGame(state.series) : l);
   show('live');
   if (!state.running) toast('Spiel bereit – jetzt Kamera starten');
 };
@@ -162,13 +183,16 @@ $('#btn-start').onclick = () => {
 // ---------- Spiel ----------
 function startGame(lineup) {
   state.engine = new MatchEngine({
-    lineup, table: state.settings.table, detection: state.settings.detection, specials: state.settings.specials, onEvent,
+    // Ein Spiel endet immer bei 10 Toren; 1 Tor Vorsprung reicht (kein "2 Tore Abstand")
+    lineup, table: state.settings.table, detection: { ...state.settings.detection, targetScore: WIN_SCORE }, specials: state.settings.specials, onEvent,
   });
   state.gameStartedAt = Date.now();
   $('#ticker').innerHTML = '';
   $('#banner').classList.add('hidden');
-  updateScore(); updateNames();
-  addTicker(`Anpfiff: ${nameOf(lineup.A.D)} & ${nameOf(lineup.A.O)} (Blau) gegen ${nameOf(lineup.B.D)} & ${nameOf(lineup.B.O)} (Rot)`);
+  updateScore(); updateNames(); updateSeriesBar();
+  const pos = (t) => `${nameOf(lineup[t].D)} hinten, ${nameOf(lineup[t].O)} vorne`;
+  const what = state.series ? `Best of 3, Spiel ${state.series.gameNo}` : 'Einzelspiel';
+  addTicker(`Anpfiff (${what}): <span class="pill-A">${TEAM.A}</span> ${pos('A')} gegen <span class="pill-B">${TEAM.B}</span> ${pos('B')}`);
 }
 
 function updateScore() {
@@ -185,7 +209,7 @@ function goalText(g) {
   const how = g.ownGoal ? `Eigentor von ${who}` : `${who}${g.scorerRod ? ` (${g.scorerRod})` : ''}`;
   const speed = g.speedKmh ? ` · ${g.speedKmh.toFixed(1)} km/h` : '';
   const assist = g.assist ? ` · Vorlage ${nameOf(g.assist)}` : '';
-  return `<b style="color:var(--team-${g.scoringTeam.toLowerCase()})">Tor ${TEAM[g.scoringTeam]}</b>: ${how}${assist}${speed}${tags ? ` · ${tags}` : ''}${g.source === 'manual' ? ' · (manuell)' : ''}`;
+  return `<span class="pill-${g.scoringTeam}">Tor ${TEAM[g.scoringTeam]}</span>: ${how}${assist}${speed}${tags ? ` · ${tags}` : ''}${g.source === 'manual' ? ' · (manuell)' : ''}`;
 }
 
 function onEvent(ev) {
@@ -194,13 +218,35 @@ function onEvent(ev) {
     addTicker(`${fmtTime(ev.goal.t)} – ${goalText(ev.goal)} → ${ev.score.A}:${ev.score.B}`);
     const g = ev.goal;
     const special = g.tags.length ? `${SPECIAL_LABELS[g.tags[0]].label}! ` : '';
-    say(`${special}Tor für ${TEAM[g.scoringTeam]}${g.scorer && !g.ownGoal ? ` durch ${nameOf(g.scorer)}` : ''}. ${ev.score.A} zu ${ev.score.B}`);
+    const milestone = goalMilestone(g);
+    let soundSec;
+    if (milestone) {
+      soundSec = playMilestoneSound(milestone);
+      addTicker(`🎉 <b>${nameOf(g.scorer)}</b> hat das <b>${milestone}. Tor</b> geschossen!`);
+      celebrate(`🎉 ${nameOf(g.scorer)}: ${milestone} Tore!`);
+    } else soundSec = playGoalSound();
+    // Ansage erst nach dem Sound, damit sich beides nicht überlagert
+    setTimeout(() => {
+      if (milestone) say(`Wahnsinn! ${nameOf(g.scorer)} hat ${milestone} Tore geschossen!`);
+      say(`${special}Tor für ${TEAM[g.scoringTeam]}${g.scorer && !g.ownGoal ? ` durch ${nameOf(g.scorer)}` : ''}. ${ev.score.A} zu ${ev.score.B}`);
+    }, soundSec * 1000);
     flash(g.scoringTeam);
   } else if (ev.type === 'undo') {
     updateScore(); addTicker(`↶ Tor zurückgenommen → ${ev.score.A}:${ev.score.B}`);
   } else if (ev.type === 'end') {
     finishGame(ev.winner);
   }
+}
+/** Karriere-Meilenstein (100, 200, …) des Torschützen? Zählt gespeicherte Spiele + laufendes Spiel. */
+function goalMilestone(g) {
+  if (!g.scorer || g.ownGoal) return null;
+  const inGame = state.engine.goals.filter((x) => x.scorer === g.scorer && !x.ownGoal).length;
+  const after = (careerGoalCounts(state.games)[g.scorer] || 0) + inGame;
+  return milestoneReached(after - 1, after);
+}
+function celebrate(text) {
+  const b = $('#banner'); b.classList.remove('hidden'); b.style.color = 'var(--accent)'; b.textContent = text;
+  setTimeout(() => { if (b.textContent === text) b.classList.add('hidden'); }, 8000);
 }
 function flash(team) {
   const el = $(`.team-${team.toLowerCase()} .score`);
@@ -209,24 +255,52 @@ function flash(team) {
 
 async function finishGame(winner) {
   const e = state.engine;
-  const rec = e.toRecord({ id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera' });
+  const extra = { id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', mode: state.series ? 'bo3' : 'single' };
+  if (state.series) extra.series = seriesTag(state.series);
+  const rec = e.toRecord(extra);
   await sync.saveGame(rec); state.games.push(rec); updateTopStatus();
-  const names = `${nameOf(e.lineup[winner].D)} & ${nameOf(e.lineup[winner].O)}`;
-  const b = $('#banner'); b.classList.remove('hidden');
-  b.style.color = `var(--team-${winner.toLowerCase()})`;
-  b.textContent = `🏆 ${names} gewinnen ${rec.score.A}:${rec.score.B}! Spiel gespeichert.`;
-  say(`Spielende. ${names} gewinnen ${rec.score[winner]} zu ${rec.score[winner === 'A' ? 'B' : 'A']}.`);
-  if ($('#chk-autonext').checked && state.players.length >= 4) {
-    const next = nextLineup(e.lineup);
-    let n = 20;
-    const tick = () => {
-      if (state.engine !== e) return;
-      if (n-- <= 0) { state.lineup = next; db.setSetting('lineup', next); renderLineup(); startGame(next); return; }
-      b.textContent = `🏆 ${names} gewinnen ${rec.score.A}:${rec.score.B}! Nächstes Spiel in ${n + 1}s: ${nameOf(next.A.D)} & ${nameOf(next.A.O)} vs. ${nameOf(next.B.D)} & ${nameOf(next.B.O)}`;
-      setTimeout(tick, 1000);
-    };
-    tick();
+  const names = teamNames(e.lineup, winner);
+  const result = `${rec.score.A}:${rec.score.B}`;
+  const b = $('#banner'); b.classList.remove('hidden'); b.style.color = 'var(--accent)';
+  b.textContent = `🏆 ${TEAM[winner]} (${names}) gewinnt ${result}! Spiel gespeichert.`;
+  say(`Spielende. Team ${TEAM[winner]}, ${names}, gewinnt ${rec.score[winner]} zu ${rec.score[winner === 'A' ? 'B' : 'A']}.`);
+
+  let next = null, label = '', onStart = null;
+  if (state.series) {
+    const s = recordSeriesGame(state.series, winner);
+    state.series = s; updateSeriesBar();
+    if (!s.done) {
+      // Gleiche Seiten, vorne und hinten tauschen
+      next = lineupForGame(s);
+      b.textContent = `🏆 ${TEAM[winner]} gewinnt Spiel ${s.gameNo - 1} (${result}). Runde ${s.wins.A}:${s.wins.B}.`;
+      label = `Spiel ${s.gameNo} (Positionen getauscht)`;
+    } else {
+      b.textContent = `🏆🏆 ${TEAM[winner]} (${names}) gewinnt die Best-of-3-Runde ${s.wins.A}:${s.wins.B}!`;
+      say(`Team ${TEAM[winner]} gewinnt die Runde ${s.wins[winner]} zu ${s.wins[winner === 'A' ? 'B' : 'A']}.`);
+      addTicker(`🏆 Runde an <span class="pill-${winner}">${TEAM[winner]}</span> (${names}) – ${s.wins.A}:${s.wins.B}`);
+      if ($('#chk-autonext').checked && state.players.length >= 4) {
+        const l = nextLineup(s.lineup);
+        next = l; label = 'Neue Best-of-3-Runde';
+        onStart = () => { state.series = createSeries(uid(), l); };
+      }
+    }
+  } else if ($('#chk-autonext').checked && state.players.length >= 4) {
+    next = nextLineup(e.lineup); label = 'Nächstes Spiel';
   }
+  if (!next) return;
+  const head = b.textContent;
+  let n = 20;
+  const tick = () => {
+    if (state.engine !== e) return;
+    if (n-- <= 0) {
+      onStart?.();
+      state.lineup = state.series ? state.series.lineup : next; db.setSetting('lineup', state.lineup); renderLineup();
+      startGame(next); return;
+    }
+    b.textContent = `${head} ${label} in ${n + 1}s: ${TEAM.A} hinten ${nameOf(next.A.D)}, vorne ${nameOf(next.A.O)} · ${TEAM.B} hinten ${nameOf(next.B.D)}, vorne ${nameOf(next.B.O)}`;
+    setTimeout(tick, 1000);
+  };
+  tick();
 }
 
 $('#btn-undo').onclick = () => state.engine?.undoLastGoal();
@@ -236,10 +310,12 @@ $('#btn-abort').onclick = async () => {
   if (!state.engine) return;
   const e = state.engine;
   if (e.goals.length && confirm('Zwischenstand trotzdem speichern? (zählt nur, wenn es einen Führenden gibt)')) {
-    const rec = e.toRecord({ id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', aborted: true });
+    const extra = { id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', aborted: true, mode: state.series ? 'bo3' : 'single' };
+    if (state.series) extra.series = seriesTag(state.series);
+    const rec = e.toRecord(extra);
     if (rec.winner) { await sync.saveGame(rec); state.games.push(rec); updateTopStatus(); }
   }
-  state.engine = null; updateScore(); updateNames(); addTicker('Spiel abgebrochen');
+  state.engine = null; state.series = null; updateScore(); updateNames(); updateSeriesBar(); addTicker('Spiel abgebrochen');
 };
 
 // ---------- Kamera & Verarbeitung ----------
@@ -361,15 +437,15 @@ function drawOverlay(hit) {
   const T = state.settings.table;
   if (Hinv) {
     const tp = (x, y) => P(applyHomography(Hinv, { x, y }));
-    octx.lineWidth = 2; octx.strokeStyle = 'rgba(255,255,255,.7)';
+    octx.lineWidth = 2; octx.strokeStyle = 'rgba(0,229,168,.8)';
     octx.beginPath(); [[0, 0], [T.length, 0], [T.length, T.width], [0, T.width], [0, 0]].forEach(([x, y], i) => { const q = tp(x, y); i ? octx.lineTo(q.x, q.y) : octx.moveTo(q.x, q.y); }); octx.stroke();
     T.rods.forEach((rx, i) => {
       const team = ROD_LAYOUT[i].team;
-      octx.strokeStyle = team === 'A' ? 'rgba(51,140,237,.75)' : 'rgba(235,98,99,.75)';
+      octx.strokeStyle = team === 'A' ? 'rgba(0,0,0,.85)' : 'rgba(255,255,255,.9)';
       const a = tp(rx, 0), b = tp(rx, T.width); octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
     });
     octx.lineWidth = 5;
-    for (const [gx, col] of [[0, '#338ced'], [T.length, '#eb6263']]) {
+    for (const [gx, col] of [[0, '#000000'], [T.length, '#ffffff']]) {
       const a = tp(gx, T.width / 2 - T.goalWidth / 2), b = tp(gx, T.width / 2 + T.goalWidth / 2);
       octx.strokeStyle = col; octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
     }
@@ -388,10 +464,10 @@ function drawOverlay(hit) {
 
 // ---------- Kalibrierung ----------
 const CAL_STEPS = [
-  'Tippe die <b>1. Ecke</b>: eine Ecke direkt neben dem Tor von <b style="color:var(--team-a)">Team Blau</b>.',
-  'Tippe die <b>2. Ecke</b>: an derselben Längsseite, neben dem Tor von <b style="color:var(--team-b)">Team Rot</b>.',
-  'Tippe die <b>3. Ecke</b>: gegenüber, ebenfalls neben dem roten Tor.',
-  'Tippe die <b>4. Ecke</b>: die letzte Ecke neben dem blauen Tor.',
+  'Tippe die <b>1. Ecke</b>: eine Ecke direkt neben dem Tor von <span class="pill-A">Team Schwarz</span>.',
+  'Tippe die <b>2. Ecke</b>: an derselben Längsseite, neben dem Tor von <span class="pill-B">Team Weiß</span>.',
+  'Tippe die <b>3. Ecke</b>: gegenüber, ebenfalls neben dem weißen Tor.',
+  'Tippe die <b>4. Ecke</b>: die letzte Ecke neben dem schwarzen Tor.',
   'Lege den Ball gut sichtbar aufs Feld und <b>tippe auf den Ball</b>, damit die App seine Farbe lernt.',
 ];
 $('#btn-calibrate').onclick = () => {
@@ -445,16 +521,25 @@ function scorerSummary(g) {
   for (const x of g.goals) { const k = x.ownGoal ? `Eigentor ${nameOf(x.scorer)}` : x.scorer ? nameOf(x.scorer) : 'unbekannt'; n[k] = (n[k] || 0) + 1; }
   return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') || 'keine Tore';
 }
+/** " · Best of 3, Spiel 2 · Runde 1:1" bzw. " · Einzelspiel" */
+function roundInfo(g, rounds) {
+  if (g.series?.mode !== 'bo3') return ' · Einzelspiel';
+  const r = rounds[g.series.id];
+  if (!r) return ` · Best of 3, Spiel ${g.series.game}`;
+  const res = r.complete ? `Runde ${r.wins.A}:${r.wins.B} für ${TEAM[r.winner]}` : `Runde ${r.wins.A}:${r.wins.B} (nicht beendet)`;
+  return ` · Best of 3, Spiel ${g.series.game} · ${res}`;
+}
 function renderHistory() {
   const box = $('#history'); box.innerHTML = '';
   const games = [...state.games].sort((a, b) => b.startedAt - a.startedAt);
+  const rounds = Object.fromEntries(collectRounds(state.games).map((r) => [r.id, r]));
   if (!games.length) { box.innerHTML = '<div class="card">Noch keine Spiele.</div>'; return; }
   for (const g of games) {
     const d = document.createElement('div'); d.className = 'card';
     const date = new Date(g.startedAt).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
     const strip = g.goals.map((x) => `<span class="${x.scoringTeam}" title="${x.scorer ? nameOf(x.scorer) : '?'}">${x.ownGoal ? '🙈' : ''}${x.scorer ? nameOf(x.scorer).slice(0, 3) : '?'}${x.tags.filter((t) => t !== 'eigentor').map((t) => SPECIAL_LABELS[t].icon).join('')}</span>`).join('');
-    d.innerHTML = `<div class="game"><div><div class="muted small">${date}${g.source === 'demo' ? ' · Demo' : ''}${g.aborted ? ' · abgebrochen' : ''}</div>
-      <div><b style="color:var(--team-a)">${nameOf(g.lineup.A.D)} & ${nameOf(g.lineup.A.O)}</b> vs. <b style="color:var(--team-b)">${nameOf(g.lineup.B.D)} & ${nameOf(g.lineup.B.O)}</b></div></div>
+    d.innerHTML = `<div class="game"><div><div class="muted small">${date}${roundInfo(g, rounds)}${g.source === 'demo' ? ' · Demo' : ''}${g.aborted ? ' · abgebrochen' : ''}</div>
+      <div><span class="pill-A">${TEAM.A}</span> ${nameOf(g.lineup.A.D)} & ${nameOf(g.lineup.A.O)} vs. <span class="pill-B">${TEAM.B}</span> ${nameOf(g.lineup.B.D)} & ${nameOf(g.lineup.B.O)}</div></div>
       <div class="res">${g.score.A}:${g.score.B}</div></div>
       <div class="game-meta muted small"><span>⏱️ ${fmtTime(g.durationMs ?? 0)} min</span><span>⚽ ${scorerSummary(g)}</span></div>
       <div class="goal-strip">${strip}</div>
@@ -473,9 +558,9 @@ function renderHistory() {
 const SETTING_FIELDS = [
   ['sec', 'Tisch'],
   ['table', 'length', 'Spielfeldlänge (cm)'], ['table', 'width', 'Spielfeldbreite (cm)'], ['table', 'goalWidth', 'Torbreite (cm)'],
-  ['table', 'rods', 'Stangen-Positionen ab Tor Blau (cm, Komma-getrennt)'],
+  ['table', 'rods', 'Stangen-Positionen ab Tor Schwarz (cm, Komma-getrennt)'],
   ['sec', 'Erkennung'],
-  ['detection', 'targetScore', 'Tore bis Spielende'], ['detection', 'goalLostMs', 'Ball weg für Tor (ms)'], ['detection', 'goalZone', 'Torzone (cm vor Linie)'],
+  ['detection', 'goalLostMs', 'Ball weg für Tor (ms)'], ['detection', 'goalZone', 'Torzone (cm vor Linie)'],
   ['detection', 'hueTol', 'Farbtoleranz (Grad)'], ['detection', 'satMin', 'Min. Sättigung (0–1)'], ['detection', 'valMin', 'Min. Helligkeit (0–1)'],
   ['detection', 'procWidth', 'Verarbeitungsbreite (px)'], ['detection', 'minBlob', 'Ball min. Fläche (px)'], ['detection', 'maxBlob', 'Ball max. Fläche (px)'],
   ['detection', 'rodReach', 'Reichweite Stange (cm)'], ['detection', 'kickAngle', 'Richtungsänderung für Kontakt (Grad)'],
@@ -506,6 +591,26 @@ $('#btn-reset-settings').onclick = async () => {
   await db.setSetting('settings', state.settings); renderSettingsForm(); setupGeometry(); toast('Standardwerte wiederhergestellt');
 };
 
+// ---------- Sounds ----------
+installAudioUnlock();
+const saveSound = () => {
+  const o = { enabled: $('#chk-sound').checked, volume: Number($('#rng-volume').value) / 100 };
+  setSoundOptions(o); db.setSetting('sound', o);
+};
+$('#chk-sound').onchange = saveSound;
+$('#rng-volume').onchange = saveSound;
+$('#btn-sound-test').onclick = () => { unlockAudio(); playGoalSound(); };
+{
+  const box = $('#sound-list');
+  const add = (s, label) => {
+    const b = document.createElement('button'); b.className = 'small'; b.textContent = label;
+    b.onclick = () => { unlockAudio(); playSound(s, { force: true }); };
+    box.appendChild(b);
+  };
+  GOAL_SOUNDS.forEach((s, i) => add(s, `${i + 1}. ${s.name}`));
+  MILESTONE_SOUNDS.forEach((s) => add(s, `🎉 ${s.name}`));
+}
+
 $('#btn-export').onclick = async () => {
   const data = await db.exportAll();
   const a = document.createElement('a');
@@ -530,13 +635,19 @@ $('#btn-demo').onclick = async () => {
   }
   let lineup = state.lineup ?? nextLineup(null);
   const start = Date.now() - 6 * 7 * 864e5;
-  for (let i = 0; i < 18; i++) {
+  let n = 0;
+  for (let i = 0; i < 12; i++) {
+    // pro Woche zwei Best-of-3-Runden und ein Einzelspiel
     lineup = nextLineup(lineup);
     const strength = 0.5 + (state.players.findIndex((p) => p.id === lineup.A.O) - 1.5) * 0.08;
-    const rec = simulateGame(lineup, { seed: Date.now() % 1e6 + i, startedAt: start + Math.floor(i / 3) * 7 * 864e5 + (i % 3) * 20 * 60e3, strengthA: strength });
-    await db.putGame(rec); state.games.push(rec);
+    const at = start + Math.floor(i / 2) * 7 * 864e5 + (i % 2) * 60 * 60e3;
+    const seed = Date.now() % 1e6 + i * 10;
+    const recs = i % 2 === 0
+      ? simulateSeries(lineup, { seed, startedAt: at, strengthA: strength })
+      : [simulateSeries(lineup, { seed, startedAt: at, strengthA: strength }), [{ ...simulateGame(lineup, { seed: seed + 5, startedAt: at + 50 * 60e3, strengthA: strength }), mode: 'single' }]].flat();
+    for (const rec of recs) { await db.putGame(rec); state.games.push(rec); n++; }
   }
-  renderPlayers(); renderLineup(); updateTopStatus(); toast('18 Demo-Spiele erzeugt – schau in die Statistik');
+  renderPlayers(); renderLineup(); updateTopStatus(); toast(`${n} Demo-Spiele erzeugt (Best of 3 und Einzelspiele) – schau in die Statistik`);
 };
 $('#btn-wipe').onclick = async () => {
   if (!confirm(sync.enabled ? 'Alle Daten auf DIESEM Gerät löschen und die Gruppe verlassen? Die Daten der Gruppe bleiben für die anderen erhalten.' : 'Wirklich ALLE Spieler und Spiele löschen?')) return;

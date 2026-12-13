@@ -15,7 +15,8 @@ Die Bildverarbeitung läuft komplett auf dem Gerät, es werden keine Videos gesp
 | Tore pro Spieler, Vorlagen | Letzter (bzw. vorletzter) Ballkontakt vor dem Tor → Stange → Spieler |
 | Gegentore pro Spieler | Zählen beim Abwehrspieler (Torwart + 2er) des Teams, das das Tor kassiert |
 | Schussgeschwindigkeit | Ballweg zwischen zwei Kamerabildern, umgerechnet über die Tischmaße (km/h) |
-| Siege, Siegquote, Serien, Zu-Null-Siege | Spielende automatisch bei 10 Toren (einstellbar) |
+| Siege, Siegquote, Serien, Zu-Null-Siege | Spielende automatisch bei 10 Toren (1 Tor Vorsprung reicht, 10:9 gewinnt) |
+| Best-of-3-Runden | Rundensiege je Spieler, 2:0 / 2:1, Rundensiege Schwarz/Weiß, Ergebnis jedes Spiels der Runde |
 | Elo-Wertung + Verlauf | Spielstärke-Ranking, berücksichtigt Gegnerstärke und Torabstand |
 | Beste Duos | Siegquote jeder Paarung |
 | Woher fallen die Tore | Tore nach Stange (Sturm, Mittelfeld, Abwehr, Torwart) |
@@ -48,13 +49,38 @@ und lassen sich leicht anpassen.
 4. **Handy über den Tisch hängen:** möglichst senkrecht von oben, ganzer Tisch inkl. beider Tore im Bild.
    Eine günstige Handy-Halterung mit Schwanenhals oder ein Stativ mit Querarm reicht. Gleichmäßiges Licht hilft sehr.
 5. **Kalibrieren** (einmalig, solange das Handy nicht bewegt wird): 📷 Live → Kamera starten → 📐 Kalibrieren →
-   die 4 Ecken des Spielfelds antippen (Start an einer Ecke neben dem **blauen** Tor, dann an derselben Seite entlang zum roten Tor,
+   die 4 Ecken des Spielfelds antippen (Start an einer Ecke neben dem Tor von Team **Schwarz**, dann an derselben Seite entlang zum Tor von Team **Weiß**,
    dann gegenüber, dann zurück) → zum Schluss auf den Ball tippen, damit die App seine Farbe lernt.
-6. **Spielen.** Die App zählt mit, sagt Tore per Sprachausgabe an, speichert das Spiel bei 10 Toren und startet
-   nach 20 s automatisch die nächste Paarung (alle 3 möglichen Teams reihum, Positionen wechseln).
+6. **Modus wählen** (Tab ⚽ Spiel): bei jedem Spielstart **Einzelspiel** oder **Best of 3**.
+7. **Spielen.** Die App zählt mit, sagt Tore per Sprachausgabe an und speichert das Spiel bei 10 Toren.
 
-Ohne Tisch zum Ausprobieren: ⚙️ Mehr → **Demo-Daten erzeugen** (18 simulierte Spiele) und dann 📊 Statistik ansehen.
+## Spielregeln
+
+- Zwei Teams: **Schwarz** und **Weiß**, je 2 Spieler. **Hinten** spielt Tor + Abwehr, **vorne** spielt Mittelfeld + Sturm.
+- Ein Spiel gewinnt, wer zuerst **10 Tore** hat. 1 Tor Vorsprung reicht (10:9 gewinnt).
+- **Best of 3:** Die Teams bleiben auf ihrer Seite. Nach jedem Spiel tauschen die beiden Mitspieler vorne und hinten.
+  Wer zuerst 2 Spiele gewinnt, gewinnt die Runde. Jedes Spiel wird einzeln gespeichert (mit der jeweiligen Aufstellung,
+  damit Tore immer dem richtigen Spieler zählen) und gehört über eine Runden-Kennung zu seiner Runde.
+- Nach einem Einzelspiel bzw. einer Runde startet nach 20 s automatisch die nächste Paarung (alle 3 möglichen Teams reihum), wenn das Häkchen gesetzt ist.
+- Ältere Spiele (vor Schwarz/Weiß) zählen als Einzelspiele. Intern heißen die Teams weiterhin A (= Schwarz, früher Blau) und B (= Weiß, früher Rot),
+  deshalb brauchen gespeicherte Spiele keine Umwandlung.
+
+Ohne Tisch zum Ausprobieren: ⚙️ Mehr → **Demo-Daten erzeugen** (simulierte Best-of-3-Runden und Einzelspiele) und dann 📊 Statistik ansehen.
 Unter 📷 Live → **Video testen** könnt ihr auch ein aufgenommenes Video eures Tisches durch die Erkennung schicken.
+
+## Tor-Sounds
+
+Bei jedem Tor spielt die App zufällig einen von **50 witzigen Sounds** (Pupser, Kuh, Tatütata, Traurige Posaune,
+Karnevals-Tusch, …; jeder höchstens 5 Sekunden), erst wenn alle 50 einmal dran waren, wiederholt sich einer.
+Erreicht ein Spieler **100, 200, 300 … Karriere-Tore**, gibt es stattdessen eine besondere Fanfare
+(jeder 1000er bekommt den Pokal-Gong) und eine Ansage. Danach folgt wie gewohnt die Sprachansage.
+
+- Ein/aus, Lautstärke und alle Sounds zum Probehören: ⚙️ Mehr → **Sounds**.
+- Die Sounds werden live im Gerät erzeugt (Web Audio, `js/sound-library.js`). Es gibt keine Audiodateien,
+  also keine Lizenzfragen und nichts zum Herunterladen; alles eigene Synthese, frei nutzbar.
+- iPhone/iPad: Safari erlaubt Ton erst nach einer Berührung. Das passiert automatisch beim ersten Tippen
+  (z. B. auf „Kamera starten“). Ab iOS 17 spielt die App auch bei eingeschaltetem Stummschalter.
+- Karriere-Tore zählen alle gespeicherten, beendeten Spiele plus das laufende Spiel (ohne Eigentore).
 
 ## Wie die Erkennung funktioniert
 

@@ -1,6 +1,7 @@
 // Auswertung aller gespeicherten Spiele -> Kennzahlen für das Dashboard. Reine Funktionen.
 
 import { SPECIAL_LABELS } from './config.js';
+import { collectRounds } from './series.js';
 
 const ELO_START = 1000, ELO_K = 32;
 const teamOf = (lineup, pid) => (Object.values(lineup.A).includes(pid) ? 'A' : Object.values(lineup.B).includes(pid) ? 'B' : null);
@@ -11,7 +12,7 @@ function emptyPlayer(p) {
     id: p.id, name: p.name, games: 0, wins: 0, losses: 0, goals: 0, ownGoals: 0, assists: 0,
     conceded: 0, gamesAsDefender: 0, gamesAsAttacker: 0, shots: [], maxShot: 0,
     specials: Object.fromEntries(Object.keys(SPECIAL_LABELS).map((k) => [k, 0])),
-    rods: {}, form: [], pos: { D: { games: 0, wins: 0 }, O: { games: 0, wins: 0 } }, mates: {}, opps: {}, elo: ELO_START, eloHistory: [], streak: 0, bestStreak: 0, shutoutWins: 0, shutoutLosses: 0,
+    rods: {}, form: [], rounds: 0, roundWins: 0, pos: { D: { games: 0, wins: 0 }, O: { games: 0, wins: 0 } }, mates: {}, opps: {}, elo: ELO_START, eloHistory: [], streak: 0, bestStreak: 0, shutoutWins: 0, shutoutLosses: 0,
   };
 }
 
@@ -100,10 +101,26 @@ export function computeStats(games, players) {
     void ids;
   }
 
+  // Best-of-3-Runden: Teams bleiben gleich, nur vorne/hinten wird getauscht -> Runde zählt fürs Team
+  const rounds = collectRounds(games);
+  const done = rounds.filter((r) => r.complete);
+  for (const r of done) for (const t of ['A', 'B']) for (const pid of r.teams[t]) {
+    if (!P[pid]) continue;
+    P[pid].rounds++; if (r.winner === t) P[pid].roundWins++;
+  }
+  const roundTotals = {
+    rounds: done.length, open: rounds.length - done.length,
+    sweeps: done.filter((r) => Math.min(r.wins.A, r.wins.B) === 0).length,
+    deciders: done.filter((r) => Math.min(r.wins.A, r.wins.B) === 1).length,
+    sideWins: { A: done.filter((r) => r.winner === 'A').length, B: done.filter((r) => r.winner === 'B').length },
+    singles: sorted.filter((g) => g.series?.mode !== 'bo3').length,
+  };
+
   const list = Object.values(P).map((s) => ({
     ...s,
     elo: Math.round(s.elo),
     winRate: s.games ? s.wins / s.games : 0,
+    roundWinRate: s.rounds ? s.roundWins / s.rounds : 0,
     goalsPerGame: s.games ? s.goals / s.games : 0,
     concededPerDefGame: s.gamesAsDefender ? s.conceded / s.gamesAsDefender : null,
     avgShot: s.shots.length ? s.shots.reduce((a, b) => a + b, 0) / s.shots.length : null,
@@ -120,6 +137,7 @@ export function computeStats(games, players) {
     players: list.sort((a, b) => b.elo - a.elo),
     pairs: Object.values(pairs).map((p) => ({ ...p, winRate: p.games ? p.wins / p.games : 0 })).sort((a, b) => b.winRate - a.winRate || b.games - a.games),
     records,
+    rounds: [...rounds].reverse(), roundTotals,
     totals: {
       ...rest, avgSpeed: totals.speedN ? totals.speedSum / totals.speedN : null,
       gameDays: days.size,
@@ -168,4 +186,21 @@ function awards(list) {
     { key: 'assist', icon: '🤝', title: 'Vorlagengeber', unit: 'Vorlagen', ...top(played, (s) => s.assists) },
     { key: 'oops', icon: '🙈', title: 'Eigentor-Spezialist', unit: 'Eigentore', ...top(played, (s) => s.ownGoals) },
   ].filter((a) => a.player);
+}
+
+/** Karriere-Tore je Spieler (ohne Eigentore), aus denselben Spielen wie die Statistik (nur beendete Spiele). */
+export function careerGoalCounts(games) {
+  const n = {};
+  for (const g of games) {
+    if (!g.winner) continue;
+    for (const goal of g.goals || []) if (goal.scorer && !goal.ownGoal) n[goal.scorer] = (n[goal.scorer] || 0) + 1;
+  }
+  return n;
+}
+
+/** Liefert den erreichten Meilenstein (100, 200, …), wenn der Torstand von `before` auf `after` eine Marke überschreitet. */
+export function milestoneReached(before, after, step = 100) {
+  if (after <= before) return null;
+  const m = Math.floor(after / step) * step;
+  return m > before && m > 0 ? m : null;
 }
