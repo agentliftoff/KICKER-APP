@@ -26,6 +26,37 @@ export function renderStats(st, players) {
   $('#awards').innerHTML = st.awards.map((a) => `<div class="award"><div class="i">${a.icon}</div><div class="t">${a.title}</div>
     <div class="n">${esc(a.player.name)}</div><div class="v muted">${a.digits ? a.value.toFixed(a.digits) : a.value} ${a.unit}</div></div>`).join('');
 
+  // Megastatistik über alle Spiele
+  const T = st.totals, mins = (ms) => `${Math.round(ms / 60000)} min`;
+  const hours = (ms) => (ms >= 3600000 ? `${(ms / 3600000).toFixed(1).replace('.', ',')} h` : mins(ms));
+  const sideTotal = T.sideWins.A + T.sideWins.B || 1;
+  $('#mega').innerHTML = [
+    ['Spiele', T.games], ['Tore', T.goals], ['Ø Tore pro Spiel', f1(T.goalsPerGame)],
+    ['Gesamte Spielzeit', hours(T.durationMs)], ['Ø Spieldauer', mins(T.avgDurationMs)], ['Spieltage', T.gameDays],
+    ['Eigentore', T.ownGoals], ['Zu-Null-Spiele', T.shutouts],
+    ['Häufigstes Ergebnis', T.commonResult ? `${T.commonResult.score} (${T.commonResult.n}×)` : '–'],
+    ['Siege Blau / Rot', `${pct(T.sideWins.A / sideTotal)} / ${pct(T.sideWins.B / sideTotal)}`],
+    ['Erstes Spiel', T.first ? dateStr(T.first) : '–'], ['Letztes Spiel', T.last ? dateStr(T.last) : '–'],
+  ].map(([l, v]) => `<div class="mega-item"><div class="l muted small">${l}</div><div class="v">${v}</div></div>`).join('');
+
+  // Torjägerliste (mit nächstem Meilenstein 100/200/300 …)
+  $('#tbl-scorers').innerHTML = `<thead><tr><th>#</th><th>Spieler</th><th>Tore</th><th>Tore/Spiel</th><th>Vorlagen</th><th>Eigentore</th><th>Nächster Meilenstein</th></tr></thead><tbody>${
+    st.scorers.map((p, i) => `<tr><td>${['🥇', '🥈', '🥉'][i] ?? i + 1}</td><td><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)}</td><td><b>${p.goals}</b></td><td>${f1(p.goalsPerGame)}</td><td>${p.assists}</td><td>${p.ownGoals}</td><td>noch ${p.nextMilestone - p.goals} bis ${p.nextMilestone}</td></tr>`).join('')}</tbody>`;
+
+  // Spielerprofile
+  const rel = (r, txt) => (r ? `${esc(nameOf(r.id))} <span class="muted">(${txt} ${pct(r.winRate)}, ${r.games} Spiele)</span>` : '<span class="muted">noch zu wenig Spiele</span>');
+  const posRate = (x) => (x.games ? `${pct(x.wins / x.games)} Siege in ${x.games} Spielen` : '–');
+  $('#profiles').innerHTML = P.map((p) => `<div class="profile"><h3><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)} <span class="muted small">Elo ${p.elo}</span></h3>
+    <div class="form">${p.form.map((r) => `<span class="${r === 'S' ? 'w' : 'l'}">${r}</span>`).join('')}<span class="muted small">letzte Spiele (rechts = neuestes)</span></div>
+    <ul class="small">
+      <li>${p.games} Spiele · ${p.wins} Siege (${pct(p.winRate)}) · ${p.goals} Tore · ${p.assists} Vorlagen</li>
+      <li>In der Abwehr: ${posRate(p.pos.D)} · im Sturm: ${posRate(p.pos.O)}</li>
+      <li>🤝 Bester Partner: ${rel(p.bestMate, 'Siege zusammen:')}</li>
+      <li>😈 Angstgegner: ${rel(p.nemesis, 'Siege im Duell:')}</li>
+      <li>🍬 Lieblingsgegner: ${rel(p.favouriteVictim, 'Siege im Duell:')}</li>
+      <li>🚀 Härtester Schuss: ${p.maxShot ? `${f1(p.maxShot)} km/h` : '–'} · längste Siegesserie: ${p.bestStreak}</li>
+    </ul></div>`).join('');
+
   // Rangliste
   const streak = (s) => (s > 0 ? `${s}× S` : s < 0 ? `${-s}× N` : '–');
   $('#tbl-players').innerHTML = `<thead><tr><th>Spieler</th><th>Elo</th><th>Spiele</th><th>Siege</th><th>Tore</th><th>Tore/Spiel</th><th>Vorlagen</th><th>Eigentore</th><th>Gegentore</th><th>Gegentore/Abwehrspiel</th><th>Ø Schuss</th><th>Max Schuss</th><th>Serie</th><th>Zu-Null-Siege</th></tr></thead><tbody>${

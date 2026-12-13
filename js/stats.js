@@ -11,7 +11,7 @@ function emptyPlayer(p) {
     id: p.id, name: p.name, games: 0, wins: 0, losses: 0, goals: 0, ownGoals: 0, assists: 0,
     conceded: 0, gamesAsDefender: 0, gamesAsAttacker: 0, shots: [], maxShot: 0,
     specials: Object.fromEntries(Object.keys(SPECIAL_LABELS).map((k) => [k, 0])),
-    rods: {}, elo: ELO_START, eloHistory: [], streak: 0, bestStreak: 0, shutoutWins: 0, shutoutLosses: 0,
+    rods: {}, form: [], pos: { D: { games: 0, wins: 0 }, O: { games: 0, wins: 0 } }, mates: {}, opps: {}, elo: ELO_START, eloHistory: [], streak: 0, bestStreak: 0, shutoutWins: 0, shutoutLosses: 0,
   };
 }
 
@@ -20,7 +20,7 @@ export function computeStats(games, players) {
   const P = Object.fromEntries(players.map((p) => [p.id, emptyPlayer(p)]));
   const pairs = {};
   const records = { fastestGoal: null, quickestGoal: null, longestGame: null, biggestWin: null, mostGoalsInGame: null };
-  const totals = { games: sorted.length, goals: 0, specials: {}, speedSum: 0, speedN: 0 };
+  const totals = { games: sorted.length, goals: 0, specials: {}, speedSum: 0, speedN: 0, durationMs: 0, ownGoals: 0, sideWins: { A: 0, B: 0 }, shutouts: 0, results: {}, days: new Set(), first: null, last: null };
   const goalsByWeek = {};
 
   for (const g of sorted) {
@@ -38,6 +38,11 @@ export function computeStats(games, players) {
         if (!s) continue;
         const won = g.winner === t;
         s.games++; won ? s.wins++ : s.losses++;
+        s.form.push(won ? 'S' : 'N');
+        s.pos[pos].games++; if (won) s.pos[pos].wins++;
+        const mate = g.lineup[t][pos === 'D' ? 'O' : 'D'];
+        s.mates[mate] ??= { games: 0, wins: 0 }; s.mates[mate].games++; if (won) s.mates[mate].wins++;
+        for (const o of Object.values(g.lineup[t === 'A' ? 'B' : 'A'])) { s.opps[o] ??= { games: 0, wins: 0 }; s.opps[o].games++; if (won) s.opps[o].wins++; }
         pos === 'D' ? s.gamesAsDefender++ : s.gamesAsAttacker++;
         s.streak = won ? Math.max(1, s.streak + 1) : Math.min(-1, s.streak - 1);
         s.bestStreak = Math.max(s.bestStreak, s.streak);
@@ -54,9 +59,17 @@ export function computeStats(games, players) {
       pairs[key].goalsFor += g.score[t]; pairs[key].goalsAgainst += g.score[t === 'A' ? 'B' : 'A'];
     }
 
+    totals.durationMs += g.durationMs || 0;
+    totals.sideWins[g.winner]++;
+    if (Math.min(g.score.A, g.score.B) === 0) totals.shutouts++;
+    const res = `${Math.max(g.score.A, g.score.B)}:${Math.min(g.score.A, g.score.B)}`;
+    totals.results[res] = (totals.results[res] || 0) + 1;
+    totals.days.add(new Date(g.startedAt).toDateString());
+    totals.first ??= g.startedAt; totals.last = g.startedAt;
     const perPlayerGoals = {};
     for (const goal of g.goals) {
       totals.goals++;
+      if (goal.ownGoal) totals.ownGoals++;
       const wk = weekKey(g.startedAt);
       goalsByWeek[wk] = (goalsByWeek[wk] || 0) + 1;
       if (goal.conceder && P[goal.conceder]) P[goal.conceder].conceded++;
@@ -94,15 +107,39 @@ export function computeStats(games, players) {
     goalsPerGame: s.games ? s.goals / s.games : 0,
     concededPerDefGame: s.gamesAsDefender ? s.conceded / s.gamesAsDefender : null,
     avgShot: s.shots.length ? s.shots.reduce((a, b) => a + b, 0) / s.shots.length : null,
+    form: s.form.slice(-5),
+    nextMilestone: Math.floor(s.goals / 100) * 100 + 100,
+    bestMate: pick(s.mates, (r) => r.wins / r.games),
+    nemesis: pick(s.opps, (r) => -(r.wins / r.games)),
+    favouriteVictim: pick(s.opps, (r) => r.wins / r.games),
   }));
+  const resultsSorted = Object.entries(totals.results).sort((a, b) => b[1] - a[1]);
+  const { days, ...rest } = totals;
 
   return {
     players: list.sort((a, b) => b.elo - a.elo),
     pairs: Object.values(pairs).map((p) => ({ ...p, winRate: p.games ? p.wins / p.games : 0 })).sort((a, b) => b.winRate - a.winRate || b.games - a.games),
-    records, totals: { ...totals, avgSpeed: totals.speedN ? totals.speedSum / totals.speedN : null },
+    records,
+    totals: {
+      ...rest, avgSpeed: totals.speedN ? totals.speedSum / totals.speedN : null,
+      gameDays: days.size,
+      avgDurationMs: totals.games ? totals.durationMs / totals.games : 0,
+      goalsPerGame: totals.games ? totals.goals / totals.games : 0,
+      commonResult: resultsSorted[0] ? { score: resultsSorted[0][0], n: resultsSorted[0][1] } : null,
+    },
+    scorers: [...list].filter((s) => s.games > 0).sort((a, b) => b.goals - a.goals || a.games - b.games),
     goalsByWeek,
     awards: awards(list),
   };
+}
+
+/** Bester Eintrag aus {id: {games, wins}} (mind. 2 gemeinsame Spiele). */
+function pick(map, score) {
+  const c = Object.entries(map).filter(([, r]) => r.games >= 2);
+  if (!c.length) return null;
+  c.sort((a, b) => score(b[1]) - score(a[1]) || b[1].games - a[1].games);
+  const [id, r] = c[0];
+  return { id, games: r.games, wins: r.wins, winRate: r.wins / r.games };
 }
 
 function weekKey(ts) {

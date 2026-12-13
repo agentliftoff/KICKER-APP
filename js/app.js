@@ -31,7 +31,8 @@ function toast(msg, ms = 2600) {
   const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
 }
-const nameOf = (id) => state.players.find((p) => p.id === id)?.name ?? 'Unbekannt';
+// Namen kommen jetzt auch von anderen Handys -> HTML-Sonderzeichen entfernen, da sie in innerHTML landen
+const nameOf = (id) => String(state.players.find((p) => p.id === id)?.name ?? 'Unbekannt').replace(/[<>&"'`]/g, '');
 function say(text) {
   try { if (!('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* egal */ }
 }
@@ -438,6 +439,12 @@ function refreshStats() {
 }
 
 // ---------- Verlauf ----------
+/** "Kay 3, Max 2, Eigentor Tom 1" */
+function scorerSummary(g) {
+  const n = {};
+  for (const x of g.goals) { const k = x.ownGoal ? `Eigentor ${nameOf(x.scorer)}` : x.scorer ? nameOf(x.scorer) : 'unbekannt'; n[k] = (n[k] || 0) + 1; }
+  return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') || 'keine Tore';
+}
 function renderHistory() {
   const box = $('#history'); box.innerHTML = '';
   const games = [...state.games].sort((a, b) => b.startedAt - a.startedAt);
@@ -449,6 +456,7 @@ function renderHistory() {
     d.innerHTML = `<div class="game"><div><div class="muted small">${date}${g.source === 'demo' ? ' · Demo' : ''}${g.aborted ? ' · abgebrochen' : ''}</div>
       <div><b style="color:var(--team-a)">${nameOf(g.lineup.A.D)} & ${nameOf(g.lineup.A.O)}</b> vs. <b style="color:var(--team-b)">${nameOf(g.lineup.B.D)} & ${nameOf(g.lineup.B.O)}</b></div></div>
       <div class="res">${g.score.A}:${g.score.B}</div></div>
+      <div class="game-meta muted small"><span>⏱️ ${fmtTime(g.durationMs ?? 0)} min</span><span>⚽ ${scorerSummary(g)}</span></div>
       <div class="goal-strip">${strip}</div>
       <details><summary class="small">Details</summary><ol class="small">${g.goals.map((x) => `<li>${fmtTime(x.t)} – ${goalText(x)}</li>`).join('')}</ol>
       <div class="muted small">Dauer ${fmtTime(g.durationMs)} · Höchsttempo ${g.maxSpeedKmh ?? '–'} km/h · Ballkontakte ${g.touches ?? '–'} · Ball sichtbar ${Math.round((g.ballVisibility ?? 0) * 100)}%</div>

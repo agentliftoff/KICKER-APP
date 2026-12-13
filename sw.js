@@ -1,5 +1,5 @@
 // Service Worker: App offline verfügbar machen (Cache-first für App-Dateien).
-const CACHE = 'kicker-stats-v2';
+const CACHE = 'kicker-stats-v3';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'js/app.js', 'js/config.js', 'js/db.js', 'js/engine.js', 'js/geometry.js', 'js/sim.js', 'js/stats.js', 'js/tracker.js', 'js/dashboard.js', 'js/sync.js', 'js/share.js'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
