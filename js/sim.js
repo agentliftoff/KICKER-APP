@@ -3,6 +3,7 @@
 
 import { DEFAULT_TABLE, ROD_LAYOUT } from './config.js';
 import { MatchEngine } from './engine.js';
+import { createSeries, recordSeriesGame, lineupForGame, seriesTag } from './series.js';
 
 export function mulberry32(seed) {
   return () => {
@@ -95,6 +96,21 @@ export function simulateGame(lineup, { seed = 1, startedAt = Date.now(), target 
     });
   }
   return engine.toRecord({ id: `demo-${seed}-${startedAt}`, startedAt, endedAt: startedAt + clock.t, source: 'demo' });
+}
+
+/** Komplette Best-of-3-Runde simulieren -> Liste von Spiel-Datensätzen (wie live gespeichert). */
+export function simulateSeries(lineup, { seed = 1, startedAt = Date.now(), strengthA = 0.5 } = {}) {
+  let s = createSeries(`demo-bo3-${seed}-${startedAt}`, lineup, startedAt);
+  const recs = [];
+  let t = startedAt;
+  while (!s.done) {
+    const rec = simulateGame(lineupForGame(s), { seed: seed * 7 + s.gameNo, startedAt: t, strengthA });
+    rec.mode = 'bo3'; rec.series = seriesTag(s);
+    recs.push(rec);
+    s = recordSeriesGame(s, rec.winner);
+    t = rec.endedAt + 60e3;
+  }
+  return recs;
 }
 
 export { DEFAULT_TABLE };

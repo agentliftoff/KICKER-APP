@@ -1,6 +1,7 @@
 // Dashboard-Darstellung (reines DOM/SVG, keine externen Bibliotheken -> funktioniert offline).
 
 import { SPECIAL_LABELS } from './config.js';
+import { TEAM } from './series.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -35,9 +36,11 @@ export function renderStats(st, players) {
     ['Gesamte Spielzeit', hours(T.durationMs)], ['Ø Spieldauer', mins(T.avgDurationMs)], ['Spieltage', T.gameDays],
     ['Eigentore', T.ownGoals], ['Zu-Null-Spiele', T.shutouts],
     ['Häufigstes Ergebnis', T.commonResult ? `${T.commonResult.score} (${T.commonResult.n}×)` : '–'],
-    ['Siege Blau / Rot', `${pct(T.sideWins.A / sideTotal)} / ${pct(T.sideWins.B / sideTotal)}`],
+    [`Siege ${TEAM.A} / ${TEAM.B}`, `${pct(T.sideWins.A / sideTotal)} / ${pct(T.sideWins.B / sideTotal)}`],
     ['Erstes Spiel', T.first ? dateStr(T.first) : '–'], ['Letztes Spiel', T.last ? dateStr(T.last) : '–'],
   ].map(([l, v]) => `<div class="mega-item"><div class="l muted small">${l}</div><div class="v">${v}</div></div>`).join('');
+
+  renderRounds(st, nameOf, colorOf);
 
   // Torjägerliste (mit nächstem Meilenstein 100/200/300 …)
   $('#tbl-scorers').innerHTML = `<thead><tr><th>#</th><th>Spieler</th><th>Tore</th><th>Tore/Spiel</th><th>Vorlagen</th><th>Eigentore</th><th>Nächster Meilenstein</th></tr></thead><tbody>${
@@ -94,6 +97,24 @@ export function renderStats(st, players) {
   $('#records').innerHTML = rec.map((x) => `<li>${x}</li>`).join('');
 
   renderEloChart($('#chart-elo'), P, colorOf);
+}
+
+// Best-of-3-Runden: Überblick, Rangliste nach Rundensiegen, letzte Runden
+function renderRounds(st, nameOf, colorOf) {
+  const R = st.roundTotals, box = $('#rounds');
+  if (!R.rounds && !R.open) { box.innerHTML = '<p class="muted small">Noch keine Best-of-3-Runde gespielt. Beim Spielstart „Best of 3“ wählen.</p>'; return; }
+  const side = R.sideWins.A + R.sideWins.B || 1;
+  const mega = [
+    ['Runden', R.rounds], ['Glatt 2:0', R.sweeps], ['Entscheidungsspiel 2:1', R.deciders],
+    [`Rundensiege ${TEAM.A} / ${TEAM.B}`, `${pct(R.sideWins.A / side)} / ${pct(R.sideWins.B / side)}`], ['Einzelspiele', R.singles],
+  ].map(([l, v]) => `<div class="mega-item"><div class="l muted small">${l}</div><div class="v">${v}</div></div>`).join('');
+  const P = st.players.filter((p) => p.rounds > 0).sort((a, b) => b.roundWins - a.roundWins || b.roundWinRate - a.roundWinRate);
+  const tbl = P.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Spieler</th><th>Runden</th><th>Rundensiege</th><th>Quote</th></tr></thead><tbody>${
+    P.map((p) => `<tr><td><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)}</td><td>${p.rounds}</td><td><b>${p.roundWins}</b></td><td>${pct(p.roundWinRate)}</td></tr>`).join('')}</tbody></table></div>` : '';
+  const team = (r, t) => `<span class="pill-${t}">${TEAM[t]}</span> ${esc(nameOf(r.teams[t][0]))} & ${esc(nameOf(r.teams[t][1]))}`;
+  const recent = st.rounds.slice(0, 8).map((r) => `<li>${dateStr(r.startedAt)} · ${team(r, 'A')} <b>${r.wins.A}:${r.wins.B}</b> ${team(r, 'B')}
+    <span class="muted">(${r.games.map((g) => `${g.score.A}:${g.score.B}`).join(', ')})${r.complete ? '' : ' · nicht beendet'}</span></li>`).join('');
+  box.innerHTML = `<div class="mega">${mega}</div>${tbl}<h3 style="margin-top:12px">Letzte Runden</h3><ul class="records small">${recent}</ul>`;
 }
 
 function renderEloChart(el, P, colorOf) {
