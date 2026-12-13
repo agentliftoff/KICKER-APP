@@ -109,3 +109,14 @@ summary { cursor: pointer; font-weight: 600; }
 .tabs button span { font-size: .7rem; color: var(--muted); }
 .tabs button.active span { color: var(--accent); font-weight: 700; }
 @media (max-width: 420px) { .score { font-size: 2.6rem; } .lineup { grid-template-columns: 1fr; } }
+#sync-invite, #sync-link, #sync-url { flex: 1; min-width: 200px; }
+.mega { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.mega-item { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; }
+.mega-item .v { font-size: 1.15rem; font-weight: 700; }
+.profiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.profile { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.profile ul { margin: 6px 0 0; padding-left: 18px; }
+.profile .form { display: flex; gap: 4px; align-items: center; }
+.profile .form span.w, .profile .form span.l { width: 22px; height: 22px; border-radius: 6px; display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; }
+.profile .form span.w { background: var(--accent); } .profile .form span.l { background: var(--danger); }
+.game-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }

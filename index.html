@@ -7,7 +7,13 @@
   <meta name="theme-color" content="#14161a">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <!-- iPhone: als Vollbild-App vom Home-Bildschirm starten -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Kicker">
+  <meta name="format-detection" content="telephone=no">
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -77,8 +83,11 @@
       <div id="stats-content">
         <div id="kpis" class="kpis"></div>
         <div id="awards" class="awards"></div>
+        <div class="card"><h2>🌍 Megastatistik (alle Spiele)</h2><div id="mega" class="mega"></div></div>
+        <div class="card"><h2>⚽ Torjägerliste</h2><div class="table-wrap"><table id="tbl-scorers" class="tbl"></table></div></div>
         <div class="card"><h2>Rangliste</h2><div class="table-wrap"><table id="tbl-players" class="tbl"></table></div>
           <p class="muted small">Elo: Spielstärke-Wertung (Start 1000). Gegentore zählen beim Abwehrspieler.</p></div>
+        <div class="card"><h2>👤 Spielerprofile</h2><div id="profiles" class="profiles"></div></div>
         <div class="card"><h2>Elo-Verlauf</h2><div id="chart-elo" class="chart"></div></div>
         <div class="card"><h2>Tore pro Spieler</h2><div id="chart-goals"></div></div>
         <div class="card"><h2>Sondertore</h2><div class="table-wrap"><table id="tbl-specials" class="tbl"></table></div><div id="special-legend" class="muted small"></div></div>
@@ -95,6 +104,31 @@
 
     <!-- EINSTELLUNGEN -->
     <section id="view-settings" class="view hidden">
+      <div class="card" id="card-sync">
+        <h2>👥 Gemeinsam spielen</h2>
+        <p class="muted small">Verbindet eure Handys zu einer Gruppe: Jedes Spiel, das irgendein Handy aufzeichnet, sehen alle anderen sofort in der Statistik. Hochgeladen werden nur Spielergebnisse und Statistiken, niemals Kamerabilder oder Videos.</p>
+        <p id="sync-state" class="small"></p>
+        <div id="sync-off">
+          <h3>Einladungslink bekommen?</h3>
+          <div class="row wrap"><input id="sync-invite" placeholder="Einladungslink hier einfügen" autocomplete="off"><button id="btn-sync-join" class="primary">Beitreten</button><button id="btn-sync-paste">📋 Einfügen</button></div>
+          <details>
+            <summary class="small">Neue Gruppe erstellen (macht nur einer von euch)</summary>
+            <p class="muted small">Adresse eurer Firebase-Datenbank eintragen (sieht aus wie https://…-default-rtdb.europe-west1.firebasedatabase.app). Danach bekommst du einen Einladungslink für die anderen.</p>
+            <div class="row wrap"><input id="sync-url" placeholder="https://….firebasedatabase.app" autocomplete="off" inputmode="url"><button id="btn-sync-create" class="primary">Gruppe erstellen</button></div>
+          </details>
+        </div>
+        <div id="sync-on" class="hidden">
+          <h3>Einladungslink für die anderen</h3>
+          <div class="row wrap"><input id="sync-link" readonly><button id="btn-sync-share" class="primary">📤 Teilen</button><button id="btn-sync-copy">Kopieren</button></div>
+          <p class="muted small">Wer den Link hat, kann die Statistiken sehen und Spiele eintragen. Also nur an eure Runde schicken.</p>
+          <div class="row wrap"><button id="btn-sync-now">🔄 Jetzt abgleichen</button><button id="btn-sync-leave" class="danger">Gruppe verlassen</button></div>
+        </div>
+      </div>
+      <div class="card" id="card-install">
+        <h2>📲 App installieren</h2>
+        <p id="install-help" class="small"></p>
+        <button id="btn-install" class="primary hidden">App installieren</button>
+      </div>
       <div class="card">
         <h2>Daten</h2>
         <div class="row wrap">
@@ -103,7 +137,7 @@
           <button id="btn-demo">🎲 Demo-Daten erzeugen</button>
           <button id="btn-wipe" class="danger">Alles löschen</button>
         </div>
-        <p class="muted small">Alle Daten liegen in der Datenbank dieses Browsers (IndexedDB). Mit Export/Import könnt ihr sie sichern oder auf ein anderes Handy übertragen.</p>
+        <p class="muted small">Alle Daten liegen auf diesem Gerät und funktionieren auch ohne Internet. Ist eine Gruppe verbunden, werden sie zusätzlich mit den anderen geteilt. Export/Import dient als Sicherung.</p>
       </div>
       <div class="card">
         <h2>Tisch & Erkennung</h2>

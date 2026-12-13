@@ -107,3 +107,29 @@ Am echten Tisch wird es schlechter sein, siehe unten.
    robuster bei schlechtem Licht.
 6. **Highlights:** Die letzten Sekunden vor jedem Tor als kurzes Video-Replay speichern („Tor des Abends“).
 7. **Saison-Ansicht:** Statistik pro Monat/Saison, Head-to-Head-Vergleich zweier Spieler.
+
+## Gemeinsame Statistik für alle Spieler
+
+Jedes Handy speichert die Daten lokal (funktioniert auch offline). Verbindet ihr euch zu einer **Gruppe**,
+werden Spieler und Spiele über eine kostenlose Firebase Realtime Database geteilt: Was ein Handy aufzeichnet,
+sehen alle anderen sofort. Hochgeladen werden nur Ergebnisse und Statistiken, nie Kamerabilder oder Videos.
+
+### Einmalig einrichten (macht eine Person, ca. 5 Minuten)
+
+1. Auf <https://console.firebase.google.com> mit einem Google-Konto anmelden → **Projekt hinzufügen** (Name z. B. `kicker`, Google Analytics kann aus).
+2. Links **Build → Realtime Database → Datenbank erstellen**, Standort **Belgien (europe-west1)**, „Im gesperrten Modus starten“.
+3. Reiter **Regeln**: den Inhalt von [`database.rules.json`](database.rules.json) einfügen → **Veröffentlichen**.
+4. Oben im Reiter **Daten** die Adresse kopieren (z. B. `https://kicker-1234-default-rtdb.europe-west1.firebasedatabase.app`).
+5. In der App unter **⚙️ Mehr → Gemeinsam spielen → Neue Gruppe erstellen** die Adresse einfügen.
+6. **📤 Teilen** schickt den Einladungslink an die anderen (z. B. per WhatsApp).
+
+Der Gruppencode im Link ist geheim und nicht erratbar; wer den Link hat, kann mitlesen und Spiele eintragen.
+Der kostenlose Spark-Tarif reicht für eine Kickerrunde bei Weitem (1 GB Speicher, 10 GB Download pro Monat).
+
+### App installieren
+
+Die App muss über **HTTPS** erreichbar sein (z. B. GitHub Pages), sonst gehen Kamera und Installation nicht.
+
+- **Android (Chrome):** Link öffnen → ⚙️ Mehr → „App installieren“ (oder Menü ⋮ → „App installieren“).
+- **iPhone (Safari):** Link öffnen → Teilen-Symbol → „Zum Home-Bildschirm“. Danach die App vom Home-Bildschirm
+  öffnen und unter ⚙️ Mehr den Einladungslink einfügen (iOS trennt den Speicher der installierten App von Safari).

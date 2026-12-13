@@ -25,7 +25,7 @@ async function tx(store, mode, fn) {
     const t = db.transaction(store, mode);
     const s = t.objectStore(store);
     const r = fn(s);
-    t.oncomplete = () => resolve(r?.result ?? r);
+    t.oncomplete = () => resolve(r instanceof IDBRequest ? r.result : r); // fehlender Schlüssel -> undefined (nicht das Request-Objekt)
     t.onerror = () => reject(t.error);
   });
 }
