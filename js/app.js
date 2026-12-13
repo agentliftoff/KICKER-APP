@@ -8,9 +8,13 @@ import { MatchEngine } from './engine.js';
 import { computeStats } from './stats.js';
 import { simulateGame } from './sim.js';
 import { renderStats } from './dashboard.js';
+import { Sync } from './sync.js';
+import { setupShare } from './share.js';
 
 const $ = (s) => document.querySelector(s);
 const TEAM = { A: 'Blau', B: 'Rot' };
+// Alle Änderungen an Spielern/Spielen laufen über sync: lokal speichern + (falls Gruppe verbunden) mit allen teilen.
+const sync = new Sync(db, { onChange: () => reloadData(), onStatus: (s) => { state.syncStatus = s; updateTopStatus(); } });
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 
 const state = {
@@ -60,7 +64,18 @@ async function load() {
 
 function updateTopStatus() {
   const c = state.calib?.corners ? '📐 kalibriert' : '📐 nicht kalibriert';
-  $('#top-status').textContent = `${state.games.length} Spiele · ${c}`;
+  const st = state.syncStatus, icon = { ok: '☁️✓', connecting: '☁️…', offline: '☁️✕', error: '☁️⚠' }[st?.state];
+  const cloud = icon ? ` · ${icon}${st.pending ? ` ${st.pending} offen` : ''}` : '';
+  $('#top-status').textContent = `${state.games.length} Spiele · ${c}${cloud}`;
+}
+
+/** Neue Daten aus der Gruppe: Listen neu laden und die sichtbare Ansicht aktualisieren. */
+async function reloadData() {
+  state.players = (await db.allPlayers()).sort((a, b) => a.createdAt - b.createdAt);
+  state.games = await db.allGames();
+  renderPlayers(); if (!state.engine) renderLineup(); updateTopStatus();
+  if (!$('#view-stats').classList.contains('hidden')) refreshStats();
+  if (!$('#view-history').classList.contains('hidden')) renderHistory();
 }
 
 // ---------- Spieler & Aufstellung ----------
@@ -72,7 +87,7 @@ function renderPlayers() {
     li.children[1].textContent = p.name;
     li.querySelector('button').onclick = async () => {
       if (!confirm(`${p.name} entfernen? Gespeicherte Spiele bleiben erhalten.`)) return;
-      await db.deletePlayer(p.id); state.players = state.players.filter((x) => x.id !== p.id); renderPlayers(); renderLineup();
+      await sync.removePlayer(p.id); state.players = state.players.filter((x) => x.id !== p.id); renderPlayers(); renderLineup();
     };
     ul.appendChild(li);
   });
@@ -81,7 +96,7 @@ $('#player-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('#player-name').value.trim(); if (!name) return;
   const p = { id: uid(), name, createdAt: Date.now() };
-  await db.putPlayer(p); state.players.push(p); $('#player-name').value = '';
+  await sync.savePlayer(p); state.players.push(p); $('#player-name').value = '';
   renderPlayers(); renderLineup();
 });
 
@@ -194,7 +209,7 @@ function flash(team) {
 async function finishGame(winner) {
   const e = state.engine;
   const rec = e.toRecord({ id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera' });
-  await db.putGame(rec); state.games.push(rec); updateTopStatus();
+  await sync.saveGame(rec); state.games.push(rec); updateTopStatus();
   const names = `${nameOf(e.lineup[winner].D)} & ${nameOf(e.lineup[winner].O)}`;
   const b = $('#banner'); b.classList.remove('hidden');
   b.style.color = `var(--team-${winner.toLowerCase()})`;
@@ -221,7 +236,7 @@ $('#btn-abort').onclick = async () => {
   const e = state.engine;
   if (e.goals.length && confirm('Zwischenstand trotzdem speichern? (zählt nur, wenn es einen Führenden gibt)')) {
     const rec = e.toRecord({ id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', aborted: true });
-    if (rec.winner) { await db.putGame(rec); state.games.push(rec); updateTopStatus(); }
+    if (rec.winner) { await sync.saveGame(rec); state.games.push(rec); updateTopStatus(); }
   }
   state.engine = null; updateScore(); updateNames(); addTicker('Spiel abgebrochen');
 };
@@ -440,7 +455,7 @@ function renderHistory() {
       <button class="danger small" data-del="${g.id}">Spiel löschen</button></details>`;
     d.querySelector('[data-del]').onclick = async () => {
       if (!confirm('Spiel wirklich löschen?')) return;
-      await db.deleteGame(g.id); state.games = state.games.filter((x) => x.id !== g.id); renderHistory(); updateTopStatus();
+      await sync.removeGame(g.id); state.games = state.games.filter((x) => x.id !== g.id); renderHistory(); updateTopStatus();
     };
     box.appendChild(d);
   }
@@ -491,9 +506,15 @@ $('#btn-export').onclick = async () => {
 };
 $('#file-import').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
-  try { await db.importAll(JSON.parse(await f.text())); await load(); toast('Import fertig'); } catch (err) { toast('Import fehlgeschlagen: ' + err.message); }
+  try {
+    const data = JSON.parse(await f.text());
+    if (data?.app !== 'kicker-stats') throw new Error('Keine Kicker-Stats-Datei');
+    for (const p of data.players || []) await sync.savePlayer(p);
+    for (const g of data.games || []) await sync.saveGame(g); // gleiche IDs werden zusammengeführt
+    await load(); toast('Import fertig'); } catch (err) { toast('Import fehlgeschlagen: ' + err.message); }
 };
 $('#btn-demo').onclick = async () => {
+  if (sync.enabled) return toast('Demo-Daten gehen nur ohne verbundene Gruppe (sonst sehen alle die Fake-Spiele)', 4000);
   if (state.players.length < 4) {
     for (const name of ['Kay', 'Max', 'Tom', 'Jan'].slice(state.players.length)) {
       const p = { id: uid(), name, createdAt: Date.now() + state.players.length }; await db.putPlayer(p); state.players.push(p);
@@ -510,10 +531,12 @@ $('#btn-demo').onclick = async () => {
   renderPlayers(); renderLineup(); updateTopStatus(); toast('18 Demo-Spiele erzeugt – schau in die Statistik');
 };
 $('#btn-wipe').onclick = async () => {
-  if (!confirm('Wirklich ALLE Spieler und Spiele löschen?')) return;
+  if (!confirm(sync.enabled ? 'Alle Daten auf DIESEM Gerät löschen und die Gruppe verlassen? Die Daten der Gruppe bleiben für die anderen erhalten.' : 'Wirklich ALLE Spieler und Spiele löschen?')) return;
+  if (sync.enabled) sync.disconnect();
   await db.clear(); state.players = []; state.games = []; state.lineup = null; renderPlayers(); renderLineup(); updateTopStatus(); toast('Gelöscht');
 };
 
 // ---------- Start ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
-load();
+load().then(() => sync.init());
+setupShare({ sync, toast, reload: () => load() });

@@ -109,3 +109,4 @@ summary { cursor: pointer; font-weight: 600; }
 .tabs button span { font-size: .7rem; color: var(--muted); }
 .tabs button.active span { color: var(--accent); font-weight: 700; }
 @media (max-width: 420px) { .score { font-size: 2.6rem; } .lineup { grid-template-columns: 1fr; } }
+#sync-invite, #sync-link, #sync-url { flex: 1; min-width: 200px; }
