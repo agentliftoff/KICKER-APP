@@ -35,6 +35,9 @@ export class BallTracker {
   /** Optionale Maske: nur Pixel innerhalb des Tischs (Uint8Array, 1 = innerhalb). */
   setRoi(roi) { this.roi = roi; }
 
+  /** Erwartete Ballfläche in Pixeln (aus der Tisch-Erkennung): Flecken in Ballgröße werden bevorzugt. */
+  setExpectedArea(a) { this.expectedArea = a || null; }
+
   /**
    * @returns {{x:number,y:number,area:number}|null}  Ballmittelpunkt in Pixeln (Verarbeitungsauflösung)
    */
@@ -74,7 +77,9 @@ export class BallTracker {
       const cand = { x: sx / area, y: sy / area, area };
       // Bewertung: groß ist gut, nah an der letzten Position ist besser
       const dist = this.last ? Math.hypot(cand.x - this.last.x, cand.y - this.last.y) : 0;
-      cand.score = area - dist * 0.5;
+      cand.score = this.expectedArea
+        ? 100 - Math.abs(Math.log(area / this.expectedArea)) * 40 - dist * 0.5
+        : area - dist * 0.5;
       if (!best || cand.score > best.score) best = cand;
     }
     this.last = best;

@@ -159,9 +159,10 @@ export class MatchEngine {
     this.onEvent({ type: 'touch', touch });
   }
 
-  _mouthOk(y) {
-    const W = this.table.width;
-    return Math.abs(y - W / 2) <= this.table.goalWidth / 2 + this.det.goalMouthMargin;
+  _mouthOk(y, side) {
+    // Tormitte: automatisch erkannt (table.goalCenter) oder Mitte der Stirnseite
+    const c = this.table.goalCenter?.[side] ?? this.table.width / 2;
+    return Math.abs(y - c) <= this.table.goalWidth / 2 + this.det.goalMouthMargin;
   }
 
   _lost(t) {
@@ -194,16 +195,16 @@ export class MatchEngine {
       if (!towards(s) && dist > 3) continue;
       // Position, an der der Ball die Torlinie kreuzt (Extrapolation bei schnellen Schüssen)
       const yAtLine = v && Math.abs(v.vx) > 1 ? last.y + v.vy * ((gx - last.x) / v.vx) : last.y;
-      const inZone = dist <= Z && (this._mouthOk(last.y) || this._mouthOk(yAtLine));
+      const inZone = dist <= Z && (this._mouthOk(last.y, s) || this._mouthOk(yAtLine, s));
       const speed = v ? Math.abs(v.vx) : 0;
-      const fastShot = dist <= L / 3 && speed > 150 && dist / speed < this.det.goalLostMs / 1000 && this._mouthOk(yAtLine);
+      const fastShot = dist <= L / 3 && speed > 150 && dist / speed < this.det.goalLostMs / 1000 && this._mouthOk(yAtLine, s);
       if (inZone || fastShot) {
         side = s;
         // Flog der Ball eigentlich NICHT aufs Tor zu, muss ihn direkt vor dem Verschwinden
         // noch eine Figur abgelenkt haben (Kontakt war zu schnell für die Kamera).
         const rod = this.nearestRod(last.x);
         const lastKick = [...this.touches].reverse().find((x) => x.kind === 'kick');
-        if (!this._mouthOk(yAtLine) && rod.dist <= this.det.rodReach + 2 && (!lastKick || last.t - lastKick.t > 50)) {
+        if (!this._mouthOk(yAtLine, s) && rod.dist <= this.det.rodReach + 2 && (!lastKick || last.t - lastKick.t > 50)) {
           const info = ROD_LAYOUT[rod.index];
           this.touches.push({ t: last.t, x: last.x, y: last.y, kind: 'kick', rodIndex: rod.index, rod: info.rod,
             team: info.team, player: this.playerFor(info.team, info.pos), speedKmh: null, inferred: true });

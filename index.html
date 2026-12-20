@@ -35,15 +35,23 @@
       <div class="stage" id="stage">
         <video id="video" playsinline muted></video>
         <canvas id="overlay"></canvas>
-        <div id="stage-hint" class="stage-hint">Kamera starten, Handy mittig über den Tisch halten (Stativ/Halterung), dann einmal kalibrieren.</div>
+        <div id="stage-hint" class="stage-hint">Kamera starten und das Handy über den Tisch halten (Stativ/Halterung, leicht schräg ist okay). Die App erkennt den Tisch dann von selbst.</div>
       </div>
       <div class="row wrap">
         <button id="btn-camera" class="primary">📷 Kamera starten</button>
         <label class="btn">🎞️ Video testen<input id="file-video" type="file" accept="video/*" hidden></label>
-        <button id="btn-calibrate">📐 Kalibrieren</button>
+        <button id="btn-autocal">🎯 Tisch neu erkennen</button>
         <button id="btn-stop" class="hidden">⏹ Stopp</button>
       </div>
       <div id="calib-help" class="card hidden"></div>
+      <details class="card">
+        <summary>Tisch-Erkennung korrigieren (nur falls nötig)</summary>
+        <div class="row wrap">
+          <button id="btn-swap">⇄ Seiten tauschen (Schwarz/Weiß)</button>
+          <button id="btn-pickball">⚽ Ball antippen</button>
+          <button id="btn-calibrate">📐 Ecken selbst antippen</button>
+        </div>
+      </details>
       <details class="card">
         <summary>Korrektur (nur falls die Kamera sich irrt)</summary>
         <div class="row wrap">

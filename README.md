@@ -46,11 +46,19 @@ und lassen sich leicht anpassen.
    Lokal zum Ausprobieren: `npm start` und `http://localhost:8080` öffnen.
 2. **Installieren:** In Chrome auf Android ⋮ → „Zum Startbildschirm hinzufügen“.
 3. **Spieler anlegen** (Tab ⚽ Spiel): einmalig 4 Namen.
-4. **Handy über den Tisch hängen:** möglichst senkrecht von oben, ganzer Tisch inkl. beider Tore im Bild.
-   Eine günstige Handy-Halterung mit Schwanenhals oder ein Stativ mit Querarm reicht. Gleichmäßiges Licht hilft sehr.
-5. **Kalibrieren** (einmalig, solange das Handy nicht bewegt wird): 📷 Live → Kamera starten → 📐 Kalibrieren →
-   die 4 Ecken des Spielfelds antippen (Start an einer Ecke neben dem Tor von Team **Schwarz**, dann an derselben Seite entlang zum Tor von Team **Weiß**,
-   dann gegenüber, dann zurück) → zum Schluss auf den Ball tippen, damit die App seine Farbe lernt.
+4. **Handy über den Tisch hängen:** ganzer Tisch inkl. beider Tore im Bild. Senkrecht von oben ist ideal,
+   **leicht schräg geht auch** (die App rechnet die Perspektive heraus). Eine günstige Handy-Halterung mit
+   Schwanenhals oder ein Stativ mit Querarm reicht. Gleichmäßiges Licht hilft sehr.
+5. **Tisch-Erkennung** (automatisch): 📷 Live → Kamera starten. Die App sucht den Tisch von selbst und zeigt danach
+   Feldrand, Stangen und Tore als Linien im Bild. Erkannt werden:
+   - die 4 Feldecken (auch perspektivisch verzerrt, wenn die Kamera schräg steht),
+   - alle 8 Stangen (genaue Position, Versatz durch die Schräge wird herausgemittelt),
+   - beide Toröffnungen,
+   - welches Tor zu **Schwarz** gehört (dunklere Figuren = Schwarz; bei bunten Figuren einmal „⇄ Seiten tauschen“, danach merkt sich die App die Farben),
+   - der Ball, wenn er auf dem Feld liegt (seine Farbe wird gelernt).
+
+   Wurde das Handy bewegt: **🎯 Tisch neu erkennen** tippen. Unter „Tisch-Erkennung korrigieren“ gibt es
+   „Seiten tauschen“, „Ball antippen“ und als Notlösung „Ecken selbst antippen“ (die alte manuelle Kalibrierung).
 6. **Modus wählen** (Tab ⚽ Spiel): bei jedem Spielstart **Einzelspiel** oder **Best of 3**.
 7. **Spielen.** Die App zählt mit, sagt Tore per Sprachausgabe an und speichert das Spiel bei 10 Toren.
 
@@ -99,6 +107,7 @@ Kamerabild ─► Ball per Farbe finden ─► Pixel → Tisch-cm (Homographie a
 - `js/dashboard.js`: Dashboard (Tabellen, Balken, Elo-Verlauf als SVG)
 - `js/db.js`: Datenbank (IndexedDB) mit JSON-Export/-Import
 - `js/sim.js`: Simulator für künstliche Ballbahnen (Tests + Demo-Daten)
+- `js/autocalib.js`: automatische Tisch-Erkennung (Feld, Ecken, Stangen, Tore, Teamseiten, Ball)
 - `js/app.js`: Oberfläche, Kamera, Kalibrierung
 
 Tests: `npm test`. Der Test „Trefferquote“ schickt 300 simulierte Tore durch die Erkennung

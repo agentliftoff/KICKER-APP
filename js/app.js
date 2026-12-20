@@ -4,6 +4,7 @@ import { db } from './db.js';
 import { APP_VERSION, DEFAULT_TABLE, DEFAULT_DETECTION, DEFAULT_SPECIALS, SPECIAL_LABELS, ROD_LAYOUT } from './config.js';
 import { tableHomography, applyHomography, computeHomography, pointInPolygon } from './geometry.js';
 import { BallTracker, sampleColor } from './tracker.js';
+import { autoCalibrate, swapSides } from './autocalib.js';
 import { MatchEngine } from './engine.js';
 import { computeStats, careerGoalCounts, milestoneReached } from './stats.js';
 import { installAudioUnlock, unlockAudio, setSoundOptions, playGoalSound, playMilestoneSound, playSound, GOAL_SOUNDS, MILESTONE_SOUNDS } from './sounds.js';
@@ -21,7 +22,7 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(
 const state = {
   players: [], games: [],
   settings: { table: { ...DEFAULT_TABLE }, detection: { ...DEFAULT_DETECTION }, specials: { ...DEFAULT_SPECIALS } },
-  calib: null,          // { corners:[{x,y}] normiert 0..1, ball:{h,s,v} }
+  calib: null,          // { corners:[{x,y}] normiert 0..1, ball:{h,s,v}, auto?, rods?, goalCenter?, teamColors? }
   lineup: null,
   mode: 'single',       // 'single' = Einzelspiel, 'bo3' = Best of 3 (wird bei jedem Spielstart gewählt)
   series: null,         // laufende Best-of-3-Runde
@@ -38,6 +39,13 @@ function toast(msg, ms = 2600) {
 const nameOf = (id) => String(state.players.find((p) => p.id === id)?.name ?? 'Unbekannt').replace(/[<>&"'`]/g, '');
 function say(text) {
   try { if (!('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* egal */ }
+}
+/** Tischmaße inkl. automatisch vermessener Stangen und Tor-Mitten. */
+function tableNow() {
+  const t = { ...state.settings.table };
+  if (state.calib?.rods?.length === t.rods.length) t.rods = state.calib.rods;
+  if (state.calib?.goalCenter) t.goalCenter = state.calib.goalCenter;
+  return t;
 }
 const fmtTime = (ms) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
@@ -70,7 +78,7 @@ async function load() {
 }
 
 function updateTopStatus() {
-  const c = state.calib?.corners ? '📐 kalibriert' : '📐 nicht kalibriert';
+  const c = state.calib?.corners ? (state.calib.auto ? '🎯 Tisch erkannt' : '📐 kalibriert') : '🎯 Tisch nicht erkannt';
   const st = state.syncStatus, icon = { ok: '☁️✓', connecting: '☁️…', offline: '☁️✕', error: '☁️⚠' }[st?.state];
   const cloud = icon ? ` · ${icon}${st.pending ? ` ${st.pending} offen` : ''}` : '';
   $('#top-status').textContent = `${state.games.length} Spiele · ${c}${cloud}`;
@@ -184,7 +192,7 @@ $('#btn-start').onclick = () => {
 function startGame(lineup) {
   state.engine = new MatchEngine({
     // Ein Spiel endet immer bei 10 Toren; 1 Tor Vorsprung reicht (kein "2 Tore Abstand")
-    lineup, table: state.settings.table, detection: { ...state.settings.detection, targetScore: WIN_SCORE }, specials: state.settings.specials, onEvent,
+    lineup, table: tableNow(), detection: { ...state.settings.detection, targetScore: WIN_SCORE }, specials: state.settings.specials, onEvent,
   });
   state.gameStartedAt = Date.now();
   $('#ticker').innerHTML = '';
@@ -349,7 +357,7 @@ async function begin() {
   state.running = true;
   $('#stage-hint').classList.toggle('hidden', !!state.calib?.corners);
   if (state.calib?.corners) $('#stage-hint').classList.add('hidden');
-  else $('#stage-hint').textContent = 'Jetzt „Kalibrieren“ tippen und die 4 Tischecken antippen.';
+  else { $('#stage-hint').textContent = 'Suche den Kickertisch …'; setTimeout(() => { if (state.running && !state.calib?.corners) runAutoCalibration(); }, 1200); }
   $('#btn-stop').classList.remove('hidden'); $('#btn-camera').classList.add('hidden');
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
   if (!state.engine && state.lineup && state.players.length >= 4) startGame(state.lineup);
@@ -368,16 +376,22 @@ function setupGeometry() {
   const w = state.settings.detection.procWidth, h = Math.round((w * video.videoHeight) / video.videoWidth);
   proc.width = w; proc.height = h;
   tracker.setConfig(state.settings.detection);
-  if (!state.calib?.corners) { H = Hinv = null; tracker.setRoi(null); return; }
+  if (!state.calib?.corners) { H = Hinv = null; tracker.setRoi(null); tracker.setExpectedArea(null); return; }
   const px = state.calib.corners.map((c) => ({ x: c.x * w, y: c.y * h }));
-  H = tableHomography(px, state.settings.table);
-  const T = state.settings.table;
+  const T = tableNow();
+  H = tableHomography(px, T);
   Hinv = computeHomography([{ x: 0, y: 0 }, { x: T.length, y: 0 }, { x: T.length, y: T.width }, { x: 0, y: T.width }], px);
-  // Bildbereich: Tisch + etwas Rand (damit der Ball im Tor noch kurz gesehen wird)
-  const m = 6, poly = [[-m, -m], [T.length + m, -m], [T.length + m, T.width + m], [-m, T.width + m]].map(([x, y]) => applyHomography(Hinv, { x, y }));
+  // Bildbereich: Spielfeld + Toröffnungen (damit der Ball im Tor noch kurz gesehen wird).
+  // Die Banden gehören nicht dazu: Holzbanden haben oft fast dieselbe Farbe wie ein oranger Ball.
+  const box = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => applyHomography(Hinv, { x, y }));
+  const gw = T.goalWidth / 2 + 1, gc = (side) => T.goalCenter?.[side] ?? T.width / 2;
+  const polys = [box(0, T.length, 0, T.width), box(-6, 0, gc('A') - gw, gc('A') + gw), box(T.length, T.length + 6, gc('B') - gw, gc('B') + gw)];
   const roi = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) roi[y * w + x] = pointInPolygon({ x, y }, poly) ? 1 : 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) roi[y * w + x] = polys.some((pl) => pointInPolygon({ x, y }, pl)) ? 1 : 0;
   tracker.setRoi(roi);
+  // Ball ≈ 3,5 cm: erwartete Fläche aus der mittleren Bildauflösung des Felds
+  const fieldPx = Math.abs(polys[0].reduce((s, a, i) => { const b = polys[0][(i + 1) % 4]; return s + a.x * b.y - b.x * a.y; }, 0)) / 2;
+  tracker.setExpectedArea(Math.PI * 1.75 * 1.75 * (fieldPx / (T.length * T.width)));
 }
 
 let fpsCount = 0, fpsT = performance.now(), fps = 0;
@@ -434,7 +448,7 @@ function drawOverlay(hit) {
   const vr = videoRect();
   octx.clearRect(0, 0, vr.r.width, vr.r.height);
   const P = (p) => ({ x: vr.x + (p.x / proc.width) * vr.w, y: vr.y + (p.y / proc.height) * vr.h }); // proc-Pixel -> Bildschirm
-  const T = state.settings.table;
+  const T = tableNow();
   if (Hinv) {
     const tp = (x, y) => P(applyHomography(Hinv, { x, y }));
     octx.lineWidth = 2; octx.strokeStyle = 'rgba(0,229,168,.8)';
@@ -444,9 +458,16 @@ function drawOverlay(hit) {
       octx.strokeStyle = team === 'A' ? 'rgba(0,0,0,.85)' : 'rgba(255,255,255,.9)';
       const a = tp(rx, 0), b = tp(rx, T.width); octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
     });
+    // Kurz nach der Erkennung: Ecken und Ballposition hervorheben
+    if (state.calibFlashUntil > performance.now()) {
+      octx.fillStyle = '#00e5a8';
+      [[0, 0], [T.length, 0], [T.length, T.width], [0, T.width]].forEach(([x, y]) => { const q = tp(x, y); octx.beginPath(); octx.arc(q.x, q.y, 8, 0, Math.PI * 2); octx.fill(); });
+      if (state.calib?.ballAt) { const q = tp(state.calib.ballAt.x, state.calib.ballAt.y); octx.strokeStyle = '#ffd600'; octx.lineWidth = 3; octx.beginPath(); octx.arc(q.x, q.y, 14, 0, Math.PI * 2); octx.stroke(); }
+    }
     octx.lineWidth = 5;
     for (const [gx, col] of [[0, '#000000'], [T.length, '#ffffff']]) {
-      const a = tp(gx, T.width / 2 - T.goalWidth / 2), b = tp(gx, T.width / 2 + T.goalWidth / 2);
+      const gc = T.goalCenter?.[gx === 0 ? 'A' : 'B'] ?? T.width / 2;
+      const a = tp(gx, gc - T.goalWidth / 2), b = tp(gx, gc + T.goalWidth / 2);
       octx.strokeStyle = col; octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
     }
   }
@@ -472,6 +493,7 @@ const CAL_STEPS = [
 ];
 $('#btn-calibrate').onclick = () => {
   if (!state.running) return toast('Erst Kamera starten');
+  state.pickBall = false;
   state.calibrating = { corners: [] };
   $('#stage-hint').classList.add('hidden');
   $('#calib-help').classList.remove('hidden'); $('#calib-help').innerHTML = `📐 ${CAL_STEPS[0]} <button id="cal-cancel">Abbrechen</button>`;
@@ -479,10 +501,19 @@ $('#btn-calibrate').onclick = () => {
 };
 function endCalibration() { state.calibrating = null; $('#calib-help').classList.add('hidden'); }
 overlay.addEventListener('pointerdown', async (e) => {
-  if (!state.calibrating) return;
+  if (!state.calibrating && !state.pickBall) return;
   const vr = videoRect();
   const x = (e.clientX - vr.r.left - vr.x) / vr.w, y = (e.clientY - vr.r.top - vr.y) / vr.h;
   if (x < 0 || x > 1 || y < 0 || y > 1) return;
+  if (state.pickBall) {
+    const img = state.lastImg; if (!img || !state.calib) return;
+    const ball = sampleColor(img, Math.round(x * img.width), Math.round(y * img.height), 2);
+    state.calib = { ...state.calib, ball, ballAt: null }; state.settings.detection.ball = ball;
+    await db.setSetting('calib', state.calib);
+    state.pickBall = false; $('#calib-help').classList.add('hidden');
+    toast(`Ballfarbe gelernt ✓ H${Math.round(ball.h)}° S${Math.round(ball.s * 100)}% V${Math.round(ball.v * 100)}%`);
+    return;
+  }
   const c = state.calibrating;
   if (c.corners.length < 4) {
     if (c.corners.some((q) => Math.hypot(q.x - x, q.y - y) < 0.05)) return toast('Zu nah an einer anderen Ecke');
@@ -493,10 +524,10 @@ overlay.addEventListener('pointerdown', async (e) => {
   } else {
     const img = state.lastImg; if (!img) return;
     const ball = sampleColor(img, Math.round(x * img.width), Math.round(y * img.height), 2);
-    state.calib = { corners: c.corners, ball };
+    state.calib = { corners: c.corners, ball, auto: false };
     state.settings.detection.ball = ball;
     await db.setSetting('calib', state.calib);
-    endCalibration(); setupGeometry(); updateTopStatus();
+    endCalibration(); afterCalibrationChange();
     $('#stage-hint').classList.add('hidden');
     toast(`Kalibriert ✓ Ballfarbe: H${Math.round(ball.h)}° S${Math.round(ball.s * 100)}% V${Math.round(ball.v * 100)}%`);
     return;
@@ -504,6 +535,94 @@ overlay.addEventListener('pointerdown', async (e) => {
   $('#calib-help').innerHTML = `📐 ${CAL_STEPS[c.corners.length]} <button id="cal-cancel">Abbrechen</button>`;
   $('#cal-cancel').onclick = endCalibration;
 });
+
+// ---------- Automatische Tisch-Erkennung ----------
+const calCanvas = document.createElement('canvas'), calCtx = calCanvas.getContext('2d', { willReadFrequently: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Mittelwert aus mehreren Kamerabildern (weniger Rauschen, kurze Bewegungen verschwinden). */
+async function grabAveragedFrame(frames = 5, gap = 70) {
+  const w = 480, h = Math.round((w * video.videoHeight) / video.videoWidth);
+  calCanvas.width = w; calCanvas.height = h;
+  const acc = new Float32Array(w * h * 4);
+  for (let f = 0; f < frames; f++) {
+    calCtx.drawImage(video, 0, 0, w, h);
+    const d = calCtx.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < d.length; i++) acc[i] += d[i];
+    if (f < frames - 1) await sleep(gap);
+  }
+  const data = new Uint8ClampedArray(acc.length);
+  for (let i = 0; i < acc.length; i++) data[i] = acc[i] / frames;
+  return { data, width: w, height: h };
+}
+
+let autoBusy = false;
+async function runAutoCalibration() {
+  if (!state.running || !video.videoWidth) return toast('Erst Kamera starten');
+  if (autoBusy) return;
+  autoBusy = true; state.calibrating = null; state.pickBall = false;
+  const btn = $('#btn-autocal'); btn.disabled = true; btn.textContent = '🎯 Suche Tisch …';
+  try {
+    const img = await grabAveragedFrame();
+    const res = autoCalibrate(img, state.settings.table, state.calib);
+    if (!res.ok) {
+      $('#stage-hint').textContent = `🎯 ${res.reason}`; $('#stage-hint').classList.remove('hidden');
+      toast(`Tisch nicht erkannt: ${res.reason}`, 5000);
+      return;
+    }
+    const ball = res.ball ? { h: res.ball.h, s: res.ball.s, v: res.ball.v } : state.calib?.ball ?? null;
+    state.calib = { corners: res.corners, ball, ballAt: res.ball?.at ?? null, auto: true, rods: res.rods, goalCenter: res.goalCenter, teamColors: res.teamColors, quality: res.quality, at: Date.now() };
+    if (ball) state.settings.detection.ball = ball;
+    await db.setSetting('calib', state.calib);
+    afterCalibrationChange();
+    state.calibFlashUntil = performance.now() + 4000;
+    const notes = [...res.warnings];
+    if (!res.ball) notes.push(ball ? 'Ball nicht auf dem Feld – bisherige Ballfarbe bleibt' : 'Ball nicht gefunden – Ball aufs Feld legen und nochmal erkennen oder „Ball antippen“');
+    showCalibSummary(res, notes);
+    toast(res.warnings.length ? 'Tisch erkannt – mit Hinweisen' : 'Tisch erkannt ✓');
+  } catch (err) {
+    toast('Erkennung fehlgeschlagen: ' + err.message, 5000);
+  } finally {
+    autoBusy = false; btn.disabled = false; btn.textContent = '🎯 Tisch neu erkennen';
+  }
+}
+
+function afterCalibrationChange() {
+  setupGeometry(); updateTopStatus();
+  if (state.engine) state.engine.table = { ...state.engine.table, ...tableNow() };
+  $('#stage-hint').classList.add('hidden');
+}
+
+function showCalibSummary(res, notes) {
+  const box = $('#calib-help');
+  const side = { 'gelernte Teamfarben': 'an den Figurenfarben', 'dunkle Figuren = Schwarz': 'dunkle Figuren = Schwarz', 'wie letzte Kalibrierung': 'wie beim letzten Mal', geraten: 'geschätzt' }[res.swappedBy] ?? res.swappedBy;
+  box.innerHTML = `🎯 <b>Tisch erkannt</b> · Qualität ${Math.round(res.quality * 100)}%<br>
+    <span class="small">8 Stangen vermessen, Tore ${res.goalCenter ? 'gefunden' : 'angenommen'}, Seiten ${side}${res.ball ? ', Ball gefunden' : ''}.
+    ${res.tilt > 1.15 ? 'Schräge Kamera wird ausgeglichen.' : ''}</span>
+    ${notes.length ? `<ul class="small">${notes.map((n) => `<li>${n}</li>`).join('')}</ul>` : ''}
+    <span class="small muted">Schwarze Linien = Stangen von Schwarz, weiße = Weiß. Stimmt die Seite nicht? „⇄ Seiten tauschen“.</span>
+    <button id="cal-ok">OK</button>`;
+  box.classList.remove('hidden');
+  $('#cal-ok').onclick = () => box.classList.add('hidden');
+}
+
+$('#btn-autocal').onclick = runAutoCalibration;
+$('#btn-swap').onclick = async () => {
+  if (!state.calib?.corners) return toast('Erst den Tisch erkennen');
+  state.calib = swapSides(state.calib, state.settings.table);
+  if (state.calib.ballAt) state.calib.ballAt = { x: state.settings.table.length - state.calib.ballAt.x, y: state.calib.ballAt.y };
+  await db.setSetting('calib', state.calib);
+  afterCalibrationChange(); state.calibFlashUntil = performance.now() + 2000;
+  toast('Seiten getauscht – die App merkt sich die Figurenfarben');
+};
+$('#btn-pickball').onclick = () => {
+  if (!state.running) return toast('Erst Kamera starten');
+  if (!state.calib?.corners) return toast('Erst den Tisch erkennen');
+  state.calibrating = null; state.pickBall = true;
+  $('#calib-help').innerHTML = '⚽ Lege den Ball gut sichtbar aufs Feld und <b>tippe auf den Ball</b>. <button id="cal-cancel">Abbrechen</button>';
+  $('#calib-help').classList.remove('hidden');
+  $('#cal-cancel').onclick = () => { state.pickBall = false; $('#calib-help').classList.add('hidden'); };
+};
 
 // ---------- Statistik ----------
 function refreshStats() {
@@ -558,7 +677,7 @@ function renderHistory() {
 const SETTING_FIELDS = [
   ['sec', 'Tisch'],
   ['table', 'length', 'Spielfeldlänge (cm)'], ['table', 'width', 'Spielfeldbreite (cm)'], ['table', 'goalWidth', 'Torbreite (cm)'],
-  ['table', 'rods', 'Stangen-Positionen ab Tor Schwarz (cm, Komma-getrennt)'],
+  ['table', 'rods', 'Stangen-Positionen ab Tor Schwarz (cm, Komma-getrennt; die Tisch-Erkennung vermisst sie automatisch)'],
   ['sec', 'Erkennung'],
   ['detection', 'goalLostMs', 'Ball weg für Tor (ms)'], ['detection', 'goalZone', 'Torzone (cm vor Linie)'],
   ['detection', 'hueTol', 'Farbtoleranz (Grad)'], ['detection', 'satMin', 'Min. Sättigung (0–1)'], ['detection', 'valMin', 'Min. Helligkeit (0–1)'],
