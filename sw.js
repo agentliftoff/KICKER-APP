@@ -1,7 +1,7 @@
 // Service Worker: App offline verfügbar machen (Cache-first für App-Dateien).
-const CACHE = 'kicker-stats-v6';
+const CACHE = 'kicker-stats-v7';
 const FILES = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
-  'js/app.js', 'js/config.js', 'js/db.js', 'js/engine.js', 'js/geometry.js', 'js/sim.js', 'js/stats.js', 'js/tracker.js', 'js/dashboard.js', 'js/sync.js', 'js/share.js', 'js/sounds.js', 'js/sound-library.js', 'js/series.js'];
+  'js/app.js', 'js/config.js', 'js/db.js', 'js/engine.js', 'js/geometry.js', 'js/sim.js', 'js/stats.js', 'js/tracker.js', 'js/dashboard.js', 'js/sync.js', 'js/share.js', 'js/sounds.js', 'js/sound-library.js', 'js/series.js', 'js/autocalib.js'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));  self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', (e) => {
