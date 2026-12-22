@@ -17,11 +17,24 @@ Die Bildverarbeitung läuft komplett auf dem Gerät, es werden keine Videos gesp
 | Schussgeschwindigkeit | Ballweg zwischen zwei Kamerabildern, umgerechnet über die Tischmaße (km/h) |
 | Siege, Siegquote, Serien, Zu-Null-Siege | Spielende automatisch bei 10 Toren (1 Tor Vorsprung reicht, 10:9 gewinnt) |
 | Best-of-3-Runden | Rundensiege je Spieler, 2:0 / 2:1, Rundensiege Schwarz/Weiß, Ergebnis jedes Spiels der Runde |
-| Elo-Wertung + Verlauf | Spielstärke-Ranking, berücksichtigt Gegnerstärke und Torabstand |
+| Rangliste + Punkteverlauf | Punktesystem nach dem Prinzip der FIFA-Weltrangliste, siehe unten |
+| Ballkontakte, Ballgewinne, Torwart-Paraden, Spielzeit | Pro Spieler in jedem Spiel gespeichert (`playerStats`, seit Version 0.5) |
 | Beste Duos | Siegquote jeder Paarung |
 | Woher fallen die Tore | Tore nach Stange (Sturm, Mittelfeld, Abwehr, Torwart) |
 | Rekorde | Härtester Schuss, schnellstes Tor nach Anstoß, höchster Sieg, … |
 | Auszeichnungen | Torschützenkönig, Die Mauer, Härtester Schuss, Gurkenkönig, Vorlagengeber, Eigentor-Spezialist |
+
+### Rangliste (Startansicht)
+
+Jeder startet mit 1000 Punkten. Nach jedem Spiel kommt dazu (`js/ranking.js`):
+
+- **Ergebnis:** 40 × (W − We). W ist 1 bei Sieg und 0 bei Niederlage, We die Siegerwartung wie bei der FIFA:
+  1 / (10^(−Punktevorsprung / 600) + 1). Bei gleich starken Teams also +20 / −20, ein Sieg gegen Stärkere bringt mehr.
+- **Tore:** 1 Punkt pro eigenem Tor, auch bei Niederlagen. Eigentore und Tore ohne erkannten Schützen („+ Tor“) zählen nicht.
+- **Abstand:** nur bei Siegen, 1 Punkt pro Tor Vorsprung.
+
+Die Teamstärke ist der Durchschnitt der Mitspieler. Wer allein gegen zwei spielt, gilt als 100 Punkte schwächer.
+Die Rangliste wird immer aus allen gespeicherten Spielen berechnet, ältere Spiele zählen also mit.
 
 ### Sondertore
 
@@ -45,7 +58,7 @@ und lassen sich leicht anpassen.
    GitHub Pages aktivieren (Repo → Settings → Pages → Branch `main`, Ordner `/`) und die Seite auf dem Handy in Chrome öffnen.
    Lokal zum Ausprobieren: `npm start` und `http://localhost:8080` öffnen.
 2. **Installieren:** In Chrome auf Android ⋮ → „Zum Startbildschirm hinzufügen“.
-3. **Spieler anlegen** (Tab ⚽ Spiel): einmalig 4 Namen.
+3. **Spieler anlegen** (Tab Spiel): Tobi, Olli, Kay und Basti sind schon angelegt, weitere könnt ihr ergänzen.
 4. **Handy über den Tisch hängen:** ganzer Tisch inkl. beider Tore im Bild. Senkrecht von oben ist ideal,
    **leicht schräg geht auch** (die App rechnet die Perspektive heraus). Eine günstige Handy-Halterung mit
    Schwanenhals oder ein Stativ mit Querarm reicht. Gleichmäßiges Licht hilft sehr.
@@ -78,8 +91,8 @@ Unter 📷 Live → **Video testen** könnt ihr auch ein aufgenommenes Video eur
 
 ## Tor-Sounds
 
-Bei jedem Tor spielt die App zufällig einen von **50 witzigen Sounds** (Pupser, Kuh, Tatütata, Traurige Posaune,
-Karnevals-Tusch, …; jeder höchstens 5 Sekunden), erst wenn alle 50 einmal dran waren, wiederholt sich einer.
+Bei jedem Tor spielt die App zufällig einen von **50 witzigen Sounds** (Trillerpfeife, Zuschauerjubel, Fanfare, Vuvuzela,
+Kuh, Pupser, …; jeder höchstens 3 Sekunden), erst wenn alle 50 einmal dran waren, wiederholt sich einer.
 Erreicht ein Spieler **100, 200, 300 … Karriere-Tore**, gibt es stattdessen eine besondere Fanfare
 (jeder 1000er bekommt den Pokal-Gong) und eine Ansage. Danach folgt wie gewohnt die Sprachansage.
 
@@ -103,8 +116,11 @@ Kamerabild ─► Ball per Farbe finden ─► Pixel → Tisch-cm (Homographie a
 - `js/tracker.js`: Ballerkennung per Farbe (HSV) und Fleck-Suche, ohne externe Bibliotheken
 - `js/geometry.js`: Umrechnung Kamerabild ↔ Tischkoordinaten
 - `js/engine.js`: Kontakte, Tore, Schützen, Tempo, Sondertore (reine Logik, mit Node getestet)
-- `js/stats.js`: alle Kennzahlen, Elo, Rekorde, Auszeichnungen
-- `js/dashboard.js`: Dashboard (Tabellen, Balken, Elo-Verlauf als SVG)
+- `js/ranking.js`: Punkte und Rangliste
+- `js/stats.js`: alle Kennzahlen, Rekorde, Auszeichnungen
+- `js/home.js`, `js/effects.js`: Startansicht mit Rangliste, Tor-Einblendung
+- `js/players.js`: Standardspieler
+- `js/dashboard.js`: Dashboard (Tabellen, Balken, Punkteverlauf als SVG)
 - `js/db.js`: Datenbank (IndexedDB) mit JSON-Export/-Import
 - `js/sim.js`: Simulator für künstliche Ballbahnen (Tests + Demo-Daten)
 - `js/autocalib.js`: automatische Tisch-Erkennung (Feld, Ecken, Stangen, Tore, Teamseiten, Ball)
@@ -168,3 +184,7 @@ Die App muss über **HTTPS** erreichbar sein (z. B. GitHub Pages), sonst gehen K
 - **Android (Chrome):** Link öffnen → ⚙️ Mehr → „App installieren“ (oder Menü ⋮ → „App installieren“).
 - **iPhone (Safari):** Link öffnen → Teilen-Symbol → „Zum Home-Bildschirm“. Danach die App vom Home-Bildschirm
   öffnen und unter ⚙️ Mehr den Einladungslink einfügen (iOS trennt den Speicher der installierten App von Safari).
+
+## Schrift
+
+Chakra Petch (`fonts/`), SIL Open Font License 1.1, siehe `fonts/OFL.txt`.

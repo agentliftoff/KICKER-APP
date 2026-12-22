@@ -2,6 +2,7 @@
 
 import { SPECIAL_LABELS } from './config.js';
 import { TEAM } from './series.js';
+import { START_POINTS } from './ranking.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -49,21 +50,22 @@ export function renderStats(st, players) {
   // Spielerprofile
   const rel = (r, txt) => (r ? `${esc(nameOf(r.id))} <span class="muted">(${txt} ${pct(r.winRate)}, ${r.games} Spiele)</span>` : '<span class="muted">noch zu wenig Spiele</span>');
   const posRate = (x) => (x.games ? `${pct(x.wins / x.games)} Siege in ${x.games} Spielen` : '–');
-  $('#profiles').innerHTML = P.map((p) => `<div class="profile"><h3><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)} <span class="muted small">Elo ${p.elo}</span></h3>
+  $('#profiles').innerHTML = P.map((p) => `<div class="profile"><h3><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)} <span class="muted small">${p.points} Punkte</span></h3>
     <div class="form">${p.form.map((r) => `<span class="${r === 'S' ? 'w' : 'l'}">${r}</span>`).join('')}<span class="muted small">letzte Spiele (rechts = neuestes)</span></div>
     <ul class="small">
       <li>${p.games} Spiele · ${p.wins} Siege (${pct(p.winRate)}) · ${p.goals} Tore · ${p.assists} Vorlagen</li>
-      <li>In der Abwehr: ${posRate(p.pos.D)} · im Sturm: ${posRate(p.pos.O)}</li>
+      <li>In der Abwehr: ${posRate(p.pos.D)} · im Sturm: ${posRate(p.pos.O)}${p.pos.S.games ? ` · allein: ${posRate(p.pos.S)}` : ''}</li>
       <li>🤝 Bester Partner: ${rel(p.bestMate, 'Siege zusammen:')}</li>
       <li>😈 Angstgegner: ${rel(p.nemesis, 'Siege im Duell:')}</li>
       <li>🍬 Lieblingsgegner: ${rel(p.favouriteVictim, 'Siege im Duell:')}</li>
       <li>🚀 Härtester Schuss: ${p.maxShot ? `${f1(p.maxShot)} km/h` : '–'} · längste Siegesserie: ${p.bestStreak}</li>
+      <li>⏱️ Spielzeit: ${hours(p.playMs)}${p.detailGames ? ` · 👟 ${p.touches} Ballkontakte · 🧲 ${p.steals} Ballgewinne · 🧤 ${p.saves} Torwart-Paraden` : ''}</li>
     </ul></div>`).join('');
 
   // Rangliste
   const streak = (s) => (s > 0 ? `${s}× S` : s < 0 ? `${-s}× N` : '–');
-  $('#tbl-players').innerHTML = `<thead><tr><th>Spieler</th><th>Elo</th><th>Spiele</th><th>Siege</th><th>Tore</th><th>Tore/Spiel</th><th>Vorlagen</th><th>Eigentore</th><th>Gegentore</th><th>Gegentore/Abwehrspiel</th><th>Ø Schuss</th><th>Max Schuss</th><th>Serie</th><th>Zu-Null-Siege</th></tr></thead><tbody>${
-    P.map((p) => `<tr><td><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)}</td><td><b>${p.elo}</b></td><td>${p.games}</td><td>${p.wins} (${pct(p.winRate)})</td><td>${p.goals}</td><td>${f1(p.goalsPerGame)}</td><td>${p.assists}</td><td>${p.ownGoals}</td><td>${p.conceded}</td><td>${f1(p.concededPerDefGame)}</td><td>${f1(p.avgShot)}</td><td>${f1(p.maxShot || null)}</td><td>${streak(p.streak)}</td><td>${p.shutoutWins}</td></tr>`).join('')}</tbody>`;
+  $('#tbl-players').innerHTML = `<thead><tr><th>Spieler</th><th>Punkte</th><th>Spiele</th><th>Siege</th><th>Tore</th><th>Tore/Spiel</th><th>Ø Abstand bei Siegen</th><th>Vorlagen</th><th>Eigentore</th><th>Gegentore</th><th>Gegentore/Abwehrspiel</th><th>Ø Schuss</th><th>Max Schuss</th><th>Serie</th><th>Zu-Null-Siege</th></tr></thead><tbody>${
+    P.map((p) => `<tr><td><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)}</td><td><b>${p.points}</b></td><td>${p.games}</td><td>${p.wins} (${pct(p.winRate)})</td><td>${p.goals}</td><td>${f1(p.goalsPerGame)}</td><td>${p.wins ? f1(p.avgMargin) : '–'}</td><td>${p.assists}</td><td>${p.ownGoals}</td><td>${p.conceded}</td><td>${f1(p.concededPerDefGame)}</td><td>${f1(p.avgShot)}</td><td>${f1(p.maxShot || null)}</td><td>${streak(p.streak)}</td><td>${p.shutoutWins}</td></tr>`).join('')}</tbody>`;
 
   // Tore pro Spieler: Balken (Tore + schraffierte Eigentore)
   const maxG = Math.max(1, ...P.map((p) => p.goals + p.ownGoals));
@@ -96,7 +98,7 @@ export function renderStats(st, players) {
   if (r.longestGame) rec.push(`⏱️ Längstes Spiel: <b>${Math.round(r.longestGame.durationMs / 60000)} min</b> (${dateStr(r.longestGame.at)})`);
   $('#records').innerHTML = rec.map((x) => `<li>${x}</li>`).join('');
 
-  renderEloChart($('#chart-elo'), P, colorOf);
+  renderPointsChart($('#chart-points'), P, colorOf);
 }
 
 // Best-of-3-Runden: Überblick, Rangliste nach Rundensiegen, letzte Runden
@@ -111,38 +113,39 @@ function renderRounds(st, nameOf, colorOf) {
   const P = st.players.filter((p) => p.rounds > 0).sort((a, b) => b.roundWins - a.roundWins || b.roundWinRate - a.roundWinRate);
   const tbl = P.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Spieler</th><th>Runden</th><th>Rundensiege</th><th>Quote</th></tr></thead><tbody>${
     P.map((p) => `<tr><td><span class="swatch" style="background:${colorOf(p.id)}"></span> ${esc(p.name)}</td><td>${p.rounds}</td><td><b>${p.roundWins}</b></td><td>${pct(p.roundWinRate)}</td></tr>`).join('')}</tbody></table></div>` : '';
-  const team = (r, t) => `<span class="pill-${t}">${TEAM[t]}</span> ${esc(nameOf(r.teams[t][0]))} & ${esc(nameOf(r.teams[t][1]))}`;
+  const team = (r, t) => `<span class="pill-${t}">${TEAM[t]}</span> ${[...new Set(r.teams[t])].map((id) => esc(nameOf(id))).join(' & ')}`;
   const recent = st.rounds.slice(0, 8).map((r) => `<li>${dateStr(r.startedAt)} · ${team(r, 'A')} <b>${r.wins.A}:${r.wins.B}</b> ${team(r, 'B')}
     <span class="muted">(${r.games.map((g) => `${g.score.A}:${g.score.B}`).join(', ')})${r.complete ? '' : ' · nicht beendet'}</span></li>`).join('');
   box.innerHTML = `<div class="mega">${mega}</div>${tbl}<h3 style="margin-top:12px">Letzte Runden</h3><ul class="records small">${recent}</ul>`;
 }
 
-function renderEloChart(el, P, colorOf) {
-  const series = P.filter((p) => p.eloHistory.length).map((p) => ({ p, pts: [{ i: 0, elo: 1000 }, ...p.eloHistory.map((h, i) => ({ i: i + 1, elo: h.elo, t: h.t }))] }));
+function renderPointsChart(el, P, colorOf) {
+  const series = P.filter((p) => p.pointsHistory.length).map((p) => ({ p, pts: [{ i: 0, points: START_POINTS }, ...p.pointsHistory.map((h, i) => ({ i: i + 1, points: h.points, t: h.t }))] }));
   if (!series.length) { el.innerHTML = ''; return; }
   const W = 640, H = 240, m = { l: 40, r: 70, t: 10, b: 24 };
   const maxI = Math.max(...series.map((s) => s.pts.length - 1), 1);
-  const all = series.flatMap((s) => s.pts.map((x) => x.elo));
+  const all = series.flatMap((s) => s.pts.map((x) => x.points));
   const lo = Math.floor((Math.min(...all) - 10) / 50) * 50, hi = Math.ceil((Math.max(...all) + 10) / 50) * 50;
   const X = (i) => m.l + (i / maxI) * (W - m.l - m.r), Y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
   let grid = '';
-  for (let v = lo; v <= hi; v += 50) grid += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v}</text>`;
+  const stepV = Math.max(50, Math.ceil((hi - lo) / 6 / 50) * 50);
+  for (let v = lo; v <= hi; v += stepV) grid += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v}</text>`;
   grid += `<text x="${(m.l + W - m.r) / 2}" y="${H - 4}" text-anchor="middle" font-size="11" fill="var(--muted)">Spiele</text>`;
   // Direkte Beschriftung am Linienende, Überlappungen auseinanderschieben
-  const ends = series.map((s) => ({ s, y: Y(s.pts[s.pts.length - 1].elo) })).sort((a, b) => a.y - b.y);
+  const ends = series.map((s) => ({ s, y: Y(s.pts[s.pts.length - 1].points) })).sort((a, b) => a.y - b.y);
   for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
-  const lines = series.map((s) => `<polyline fill="none" stroke="${colorOf(s.p.id)}" stroke-width="2" stroke-linejoin="round" points="${s.pts.map((x) => `${X(x.i)},${Y(x.elo)}`).join(' ')}"/>`).join('');
-  const labels = ends.map((e) => `<text x="${W - m.r + 6}" y="${e.y + 4}" font-size="12" fill="var(--text)">${esc(e.s.p.name)} ${e.s.p.elo}</text>`).join('');
+  const lines = series.map((s) => `<polyline fill="none" stroke="${colorOf(s.p.id)}" stroke-width="2" stroke-linejoin="round" points="${s.pts.map((x) => `${X(x.i)},${Y(x.points)}`).join(' ')}"/>`).join('');
+  const labels = ends.map((e) => `<text x="${W - m.r + 6}" y="${e.y + 4}" font-size="12" fill="var(--text)">${esc(e.s.p.name)} ${e.s.p.points}</text>`).join('');
   el.style.position = 'relative';
   el.innerHTML = `<div class="legend">${series.map((s) => `<span><span class="swatch" style="background:${colorOf(s.p.id)}"></span>${esc(s.p.name)}</span>`).join('')}</div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Elo-Verlauf je Spieler">${grid}${lines}${labels}<line class="cross" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/></svg><div class="tip hidden"></div>`;
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Punkteverlauf je Spieler">${grid}${lines}${labels}<line class="cross" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="3 3" visibility="hidden"/></svg><div class="tip hidden"></div>`;
   const svg = el.querySelector('svg'), tip = el.querySelector('.tip'), cross = el.querySelector('.cross');
   svg.addEventListener('pointermove', (ev) => {
     const r = svg.getBoundingClientRect(), x = ((ev.clientX - r.left) / r.width) * W;
     const i = Math.max(0, Math.min(maxI, Math.round(((x - m.l) / (W - m.l - m.r)) * maxI)));
     cross.setAttribute('x1', X(i)); cross.setAttribute('x2', X(i)); cross.setAttribute('visibility', 'visible');
-    const rows = series.map((s) => { const pt = s.pts[Math.min(i, s.pts.length - 1)]; return { s, pt }; }).sort((a, b) => b.pt.elo - a.pt.elo);
-    tip.innerHTML = `<b>Nach Spiel ${i}</b><br>${rows.map(({ s, pt }) => `<span class="swatch" style="background:${colorOf(s.p.id)}"></span> ${esc(s.p.name)}: ${pt.elo}`).join('<br>')}`;
+    const rows = series.map((s) => { const pt = s.pts[Math.min(i, s.pts.length - 1)]; return { s, pt }; }).sort((a, b) => b.pt.points - a.pt.points);
+    tip.innerHTML = `<b>Nach Spiel ${i}</b><br>${rows.map(({ s, pt }) => `<span class="swatch" style="background:${colorOf(s.p.id)}"></span> ${esc(s.p.name)}: ${pt.points}`).join('<br>')}`;
     tip.classList.remove('hidden');
     const px = (X(i) / W) * r.width;
     tip.style.left = `${Math.min(px + 12, r.width - 150)}px`; tip.style.top = '30px';

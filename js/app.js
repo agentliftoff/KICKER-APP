@@ -12,6 +12,10 @@ import { simulateGame, simulateSeries } from './sim.js';
 import { renderStats } from './dashboard.js';
 import { Sync } from './sync.js';
 import { setupShare } from './share.js';
+import { computeRanking } from './ranking.js';
+import { renderHome } from './home.js';
+import { goalSplash } from './effects.js';
+import { missingDefaults, canAutoFill, sortPlayers } from './players.js';
 import { TEAM, WIN_SCORE, MODES, createSeries, recordSeriesGame, lineupForGame, seriesTag, collectRounds } from './series.js';
 
 const $ = (s) => document.querySelector(s);
@@ -54,15 +58,18 @@ function show(view) {
   document.querySelectorAll('.view').forEach((v) => v.classList.add('hidden'));
   $(`#view-${view}`).classList.remove('hidden');
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  scrollTo(0, 0);
+  if (view === 'home') refreshHome();
   if (view === 'stats') refreshStats();
   if (view === 'history') renderHistory();
   if (view === 'live') resizeOverlay();
 }
 document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
+$('#btn-new-game').onclick = () => show('setup');
 
 // ---------- Laden ----------
 async function load() {
-  state.players = (await db.allPlayers()).sort((a, b) => a.createdAt - b.createdAt);
+  state.players = sortPlayers(await db.allPlayers());
   state.games = await db.allGames();
   const s = await db.getSetting('settings');
   if (s) state.settings = { table: { ...DEFAULT_TABLE, ...s.table }, detection: { ...DEFAULT_DETECTION, ...s.detection }, specials: { ...DEFAULT_SPECIALS, ...s.specials } };
@@ -73,7 +80,7 @@ async function load() {
   setSoundOptions(snd); $('#chk-sound').checked = snd.enabled; $('#rng-volume').value = Math.round(snd.volume * 100);
   $('#chk-autonext').checked = (await db.getSetting('autonext')) ?? true;
   setMode((await db.getSetting('mode')) ?? 'single');
-  renderPlayers(); renderLineup(); renderSettingsForm(); updateTopStatus();
+  renderPlayers(); renderLineup(); renderSettingsForm(); updateTopStatus(); refreshHome();
   $('#about').innerHTML = `Version ${APP_VERSION} · Erkennung läuft komplett auf dem Gerät, es werden keine Videos gespeichert oder hochgeladen.`;
 }
 
@@ -86,14 +93,28 @@ function updateTopStatus() {
 
 /** Neue Daten aus der Gruppe: Listen neu laden und die sichtbare Ansicht aktualisieren. */
 async function reloadData() {
-  state.players = (await db.allPlayers()).sort((a, b) => a.createdAt - b.createdAt);
+  state.players = sortPlayers(await db.allPlayers());
   state.games = await db.allGames();
   renderPlayers(); if (!state.engine) renderLineup(); updateTopStatus();
+  refreshHome();
   if (!$('#view-stats').classList.contains('hidden')) refreshStats();
   if (!$('#view-history').classList.contains('hidden')) renderHistory();
 }
 
 // ---------- Spieler & Aufstellung ----------
+async function addDefaultPlayers() {
+  for (const p of missingDefaults(state.players)) await sync.savePlayer(p);
+  await reloadData();
+}
+/** Tobi, Olli, Kay und Basti einmalig anlegen. In einer Gruppe erst, wenn deren Spieler geladen sind. */
+async function ensureDefaultPlayers() {
+  if (sync.enabled) { await sync.syncNow(); if (sync.error) return; }
+  if (await db.getSetting('defaultPlayersDone')) return;
+  state.players = sortPlayers(await db.allPlayers());
+  if (canAutoFill(state.players)) await addDefaultPlayers();
+  await db.setSetting('defaultPlayersDone', true);
+}
+$('#btn-default-players').onclick = addDefaultPlayers;
 function renderPlayers() {
   const ul = $('#player-list'); ul.innerHTML = '';
   state.players.forEach((p, i) => {
@@ -106,12 +127,13 @@ function renderPlayers() {
     };
     ul.appendChild(li);
   });
+  $('#btn-default-players').classList.toggle('hidden', !missingDefaults(state.players).length);
 }
 $('#player-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('#player-name').value.trim(); if (!name) return;
   const p = { id: uid(), name, createdAt: Date.now() };
-  await sync.savePlayer(p); state.players.push(p); $('#player-name').value = '';
+  await sync.savePlayer(p); state.players = sortPlayers([...state.players, p]); $('#player-name').value = '';
   renderPlayers(); renderLineup();
 });
 
@@ -239,6 +261,11 @@ function onEvent(ev) {
       say(`${special}Tor für ${TEAM[g.scoringTeam]}${g.scorer && !g.ownGoal ? ` durch ${nameOf(g.scorer)}` : ''}. ${ev.score.A} zu ${ev.score.B}`);
     }, soundSec * 1000);
     flash(g.scoringTeam);
+    goalSplash({
+      team: g.scoringTeam, big: !!milestone,
+      title: milestone ? `${milestone}. TOR!` : g.ownGoal ? 'EIGENTOR!' : 'TOR!',
+      sub: [g.scorer ? nameOf(g.scorer) : TEAM[g.scoringTeam], `${ev.score.A}:${ev.score.B}`].join(' · '),
+    });
   } else if (ev.type === 'undo') {
     updateScore(); addTicker(`↶ Tor zurückgenommen → ${ev.score.A}:${ev.score.B}`);
   } else if (ev.type === 'end') {
@@ -266,7 +293,7 @@ async function finishGame(winner) {
   const extra = { id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', mode: state.series ? 'bo3' : 'single' };
   if (state.series) extra.series = seriesTag(state.series);
   const rec = e.toRecord(extra);
-  await sync.saveGame(rec); state.games.push(rec); updateTopStatus();
+  await sync.saveGame(rec); state.games.push(rec); updateTopStatus(); refreshHome();
   const names = teamNames(e.lineup, winner);
   const result = `${rec.score.A}:${rec.score.B}`;
   const b = $('#banner'); b.classList.remove('hidden'); b.style.color = 'var(--accent)';
@@ -321,7 +348,7 @@ $('#btn-abort').onclick = async () => {
     const extra = { id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', aborted: true, mode: state.series ? 'bo3' : 'single' };
     if (state.series) extra.series = seriesTag(state.series);
     const rec = e.toRecord(extra);
-    if (rec.winner) { await sync.saveGame(rec); state.games.push(rec); updateTopStatus(); }
+    if (rec.winner) { await sync.saveGame(rec); state.games.push(rec); updateTopStatus(); refreshHome(); }
   }
   state.engine = null; state.series = null; updateScore(); updateNames(); updateSeriesBar(); addTicker('Spiel abgebrochen');
 };
@@ -624,6 +651,9 @@ $('#btn-pickball').onclick = () => {
   $('#cal-cancel').onclick = () => { state.pickBall = false; $('#calib-help').classList.add('hidden'); };
 };
 
+// ---------- Rangliste (Startansicht) ----------
+function refreshHome() { renderHome(computeRanking(state.games, state.players), state.players); }
+
 // ---------- Statistik ----------
 function refreshStats() {
   const st = computeStats(state.games, state.players);
@@ -747,11 +777,7 @@ $('#file-import').onchange = async (e) => {
 };
 $('#btn-demo').onclick = async () => {
   if (sync.enabled) return toast('Demo-Daten gehen nur ohne verbundene Gruppe (sonst sehen alle die Fake-Spiele)', 4000);
-  if (state.players.length < 4) {
-    for (const name of ['Kay', 'Max', 'Tom', 'Jan'].slice(state.players.length)) {
-      const p = { id: uid(), name, createdAt: Date.now() + state.players.length }; await db.putPlayer(p); state.players.push(p);
-    }
-  }
+  if (state.players.length < 4) await addDefaultPlayers();
   let lineup = state.lineup ?? nextLineup(null);
   const start = Date.now() - 6 * 7 * 864e5;
   let n = 0;
@@ -766,12 +792,14 @@ $('#btn-demo').onclick = async () => {
       : [simulateSeries(lineup, { seed, startedAt: at, strengthA: strength }), [{ ...simulateGame(lineup, { seed: seed + 5, startedAt: at + 50 * 60e3, strengthA: strength }), mode: 'single' }]].flat();
     for (const rec of recs) { await db.putGame(rec); state.games.push(rec); n++; }
   }
-  renderPlayers(); renderLineup(); updateTopStatus(); toast(`${n} Demo-Spiele erzeugt (Best of 3 und Einzelspiele) – schau in die Statistik`);
+  renderPlayers(); renderLineup(); updateTopStatus(); refreshHome(); toast(`${n} Demo-Spiele erzeugt (Best of 3 und Einzelspiele) – schau in die Statistik`);
 };
 $('#btn-wipe').onclick = async () => {
   if (!confirm(sync.enabled ? 'Alle Daten auf DIESEM Gerät löschen und die Gruppe verlassen? Die Daten der Gruppe bleiben für die anderen erhalten.' : 'Wirklich ALLE Spieler und Spiele löschen?')) return;
   if (sync.enabled) sync.disconnect();
-  await db.clear(); state.players = []; state.games = []; state.lineup = null; renderPlayers(); renderLineup(); updateTopStatus(); toast('Gelöscht');
+  await db.clear(); state.players = []; state.games = []; state.lineup = null;
+  await db.setSetting('defaultPlayersDone', false); await ensureDefaultPlayers(); // danach wieder wie frisch installiert
+  toast('Gelöscht');
 };
 
 // ---------- Start ----------
@@ -791,5 +819,5 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
   }).catch(() => {});
 }
-load().then(() => sync.init());
-setupShare({ sync, toast, reload: () => load() });
+load().then(() => sync.init()).then(ensureDefaultPlayers);
+setupShare({ sync, toast, reload: async () => { await load(); await ensureDefaultPlayers(); } });

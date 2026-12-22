@@ -1,4 +1,4 @@
-// 50 witzige Tor-Sounds + Meilenstein-Fanfaren. Alles wird live im Browser synthetisiert (Web Audio),
+// 50 witzige Tor-Sounds + Meilenstein-Fanfaren, jeder höchstens 3 Sekunden. Alles wird live im Browser synthetisiert (Web Audio),
 // es gibt keine Audiodateien. Dadurch: keine Lizenzfragen, keine Downloads, funktioniert offline.
 //
 // Ein Sound ist reine Daten: { id, name, parts: [...] }. Jeder Part ist ein Ton (Oszillator) oder Rauschen,
@@ -10,7 +10,7 @@
 //   vib: { rate, depth } Vibrato in Hz · am: { rate, depth 0..1 } Tremolo
 //   decay: true = Ausklingen wie ein angeschlagenes Instrument
 
-export const MAX_SOUND_SEC = 5;
+export const MAX_SOUND_SEC = 3;
 
 const midi = (m) => 440 * 2 ** ((m - 69) / 12);
 const T = (o) => ({ kind: 'tone', wave: 'sine', at: 0, dur: 0.3, gain: 0.35, a: 0.01, r: 0.05, ...o });
@@ -70,17 +70,40 @@ function applause(at, dur, { seed = 7, n = 70, gain = 0.22 } = {}) {
   return [...claps, N({ at, dur, gain: gain * 0.35, a: dur * 0.3, r: dur * 0.4, filter: { type: 'bandpass', f: 1800, q: 0.7 } })];
 }
 
+/** Längere Sounds auf die Höchstlänge stauchen (nur das Tempo ändert sich, nicht die Tonhöhe). */
+function fit(sound) {
+  const k = (MAX_SOUND_SEC - 0.02) / Math.max(...sound.parts.map((p) => p.at + p.dur));
+  if (k >= 1) return sound;
+  const times = (f) => (Array.isArray(f) ? f.map(([t, v]) => [t * k, v]) : f);
+  return {
+    ...sound,
+    parts: sound.parts.map((p) => ({
+      ...p, at: p.at * k, dur: p.dur * k, a: p.a * k, r: p.r * k, ...(p.f && { f: times(p.f) }),
+      ...(p.filter && { filter: { ...p.filter, f: times(p.filter.f) } }),
+    })),
+  };
+}
+
 export const GOAL_SOUNDS = [
   { id: 'flute-up', name: 'Flöte hoch', parts: [T({ dur: 0.9, f: [[0, 500], [0.8, 1800]], vib: { rate: 6, depth: 25 } })] },
-  { id: 'flute-down', name: 'Flöte runter', parts: [T({ dur: 1.0, f: [[0, 1800], [0.95, 380]], vib: { rate: 6, depth: 25 } })] },
+  {
+    id: 'vuvuzela', name: 'Vuvuzela',
+    parts: [0, 1.2].flatMap((at) => [233, 235.5].map((f) => T({ wave: 'sawtooth', at, dur: 1.05, gain: 0.28, a: 0.06, r: 0.12, f: [[0, f * 0.94], [0.1, f], [1.05, f * 0.98]], filter: { type: 'bandpass', f: 900, q: 1.2 } }))),
+  },
   { id: 'boing', name: 'Boing', parts: [boing()] },
-  { id: 'hop', name: 'Hüpf-hüpf-hüpf', parts: [boing(0, 260, 0.35), boing(0.38, 220, 0.35), boing(0.76, 180, 0.6)] },
+  {
+    id: 'fan-clap', name: 'Fankurve klatscht',
+    parts: [0, 0.4, 0.8, 1.0, 1.2, 1.6, 1.8, 2.0, 2.2, 2.55].flatMap((at) => [0, 0.012, 0.027].map((d) => N({ at: at + d, dur: 0.12, gain: 0.55, a: 0.001, decay: true, filter: { type: 'bandpass', f: 1100 + d * 30000, q: 0.9 } }))),
+  },
   {
     id: 'sad-trombone', name: 'Traurige Posaune',
     parts: [...[58, 57, 56].map((m, i) => brass(i * 0.5, 0.45, m, 0.3)), { ...brass(1.5, 1.5, 55, 0.3), vib: { rate: 6, depth: 7 } }],
   },
   { id: 'tusch', name: 'Karnevals-Tusch', parts: repeat([...chord(0, 0.16, [60, 64, 67, 72]), ...chord(0.2, 0.42, [60, 64, 67, 72])], [0, 0.75, 1.5]) },
-  { id: 'laser', name: 'Laser', parts: [laser()] },
+  {
+    id: 'fanfare', name: 'Fanfare',
+    parts: [[0, 0.13, 67], [0.15, 0.13, 67], [0.3, 0.13, 67], [0.45, 0.4, 72], [0.9, 0.18, 67], [1.1, 1.5, 76]].flatMap(([at, d, m]) => [brass(at, d, m, 0.26), brass(at, d, m - 5, 0.13)]),
+  },
   { id: 'laser-salvo', name: 'Laser-Salve', parts: [0, 0.17, 0.34, 0.51, 0.68].map(laser) },
   {
     id: 'fart', name: 'Pupser',
@@ -113,8 +136,8 @@ export const GOAL_SOUNDS = [
     ],
   },
   {
-    id: 'boom', name: 'Rumms',
-    parts: [N({ dur: 1.8, gain: 0.6, a: 0.002, decay: true, filter: { type: 'lowpass', f: [[0, 1800], [1.7, 70]], q: 0.7 } }), drum(0, 80, 28, 0.9, 0.7)],
+    id: 'airhorn', name: 'Drucklufthupe',
+    parts: [[0, 0.16], [0.22, 0.16], [0.44, 0.16], [0.68, 1.1]].flatMap(([at, dur]) => [466, 470, 587].map((f) => T({ wave: 'sawtooth', at, dur, gain: 0.17, a: 0.01, r: 0.05, f: [[0, f * 1.06], [0.05, f], [dur, f * 0.98]], filter: { type: 'lowpass', f: 3200, q: 1 } }))),
   },
   { id: 'applause', name: 'Applaus', parts: applause(0, 2.8, { gain: 0.6 }) },
   {
@@ -184,11 +207,18 @@ export const GOAL_SOUNDS = [
     ],
   },
   { id: 'organ', name: 'Stadion-Orgel', parts: [67, 72, 76, 79, null, 76, 79].flatMap((m, i) => (m == null ? [] : [i === 6 ? 0.6 : 0.15].flatMap((len) => [T({ wave: 'square', at: i * 0.17, dur: len, f: midi(m), gain: 0.08 }), T({ at: i * 0.17, dur: len, f: midi(m) * 2, gain: 0.12 })]))) },
-  { id: 'ref-whistle', name: 'Schiri-Pfiff', parts: [whistle(0, 0.7)] },
+  { id: 'ref-whistle', name: 'Trillerpfeife', parts: [whistle(0, 0.18), whistle(0.26, 0.9)] },
   { id: 'end-whistle', name: 'Abpfiff', parts: [whistle(0, 0.22), whistle(0.32, 0.22), whistle(0.64, 1.0)] },
   { id: 'ding-dong', name: 'Ding-Dong', parts: [...bell(0, 76, { dur: 1.3 }), ...bell(0.55, 72, { dur: 1.8 })] },
   { id: 'xylo-up', name: 'Xylophon hoch', parts: [72, 74, 76, 79, 81, 84, 86, 88, 91, 93, 96].flatMap((m, i) => mallet(i * 0.07, m, 0.25)) },
-  { id: 'xylo-down', name: 'Xylophon runter', parts: [96, 93, 91, 88, 86, 84, 81, 79, 76, 74, 72].flatMap((m, i) => mallet(i * 0.07, m, 0.25)) },
+  {
+    id: 'crowd-roar', name: 'Zuschauerjubel',
+    parts: [
+      N({ dur: 2.9, gain: 0.5, a: 0.18, r: 1.4, filter: { type: 'bandpass', f: [[0, 500], [0.4, 1300], [2.9, 800]], q: 0.6 } }),
+      ...[262, 311, 370, 415, 494].map((f, i) => T({ wave: 'sawtooth', at: i * 0.04, dur: 2.6, gain: 0.07, a: 0.2, r: 1.2, f: [[0, f * 0.8], [0.35, f * 1.12], [2.6, f * 0.95]], vib: { rate: 5 + i * 0.7, depth: 9 }, filter: { type: 'bandpass', f: 1000, q: 0.8 } })),
+      ...applause(0.3, 2.5, { seed: 21, n: 50, gain: 0.4 }),
+    ],
+  },
   {
     id: 'mosquito', name: 'Mücke',
     parts: [T({ wave: 'sawtooth', dur: 2.2, gain: 0.35, a: 0.6, r: 0.6, f: [[0, 560], [0.7, 640], [1.3, 520], [2.2, 700]], vib: { rate: 7, depth: 30 }, filter: { type: 'bandpass', f: 1300, q: 2 } })],
@@ -213,7 +243,7 @@ export const GOAL_SOUNDS = [
   },
   { id: 'twang', name: 'Lineal-Doing', parts: [T({ wave: 'sawtooth', dur: 1.1, gain: 0.8, f: [[0, 95], [1.1, 80]], am: { rate: 14, depth: 0.7 }, decay: true, a: 0.002, filter: { type: 'lowpass', f: 650, q: 4 } })] },
   { id: 'chicken', name: 'Gack-gack', parts: [[0, 0.1], [0.16, 0.1], [0.32, 0.45]].map(([at, dur]) => T({ wave: 'sawtooth', at, dur, gain: 0.55, f: [[0, 620], [dur, 820]], filter: { type: 'bandpass', f: 1500, q: 2.5 } })) },
-];
+].map(fit);
 
 /** Besondere Fanfaren für 100, 200, 300 … Tore. */
 export const MILESTONE_SOUNDS = [
@@ -245,7 +275,7 @@ export const MILESTONE_SOUNDS = [
       ...chord(2.05, 1.3, [62, 67, 71], 0.1),
     ],
   },
-];
+].map(fit);
 
 /** Länge eines Sounds in Sekunden. */
 export const soundDuration = (s) => Math.max(...s.parts.map((p) => p.at + p.dur));

@@ -4,7 +4,8 @@ import { GOAL_SOUNDS, MILESTONE_SOUNDS, MAX_SOUND_SEC, soundDuration, createShuf
 import { careerGoalCounts, milestoneReached } from '../js/stats.js';
 import { mulberry32 } from '../js/sim.js';
 
-test('Genau 50 verschiedene Tor-Sounds, jeder höchstens 5 Sekunden', () => {
+test('Genau 50 verschiedene Tor-Sounds, jeder höchstens 3 Sekunden', () => {
+  assert.equal(MAX_SOUND_SEC, 3);
   assert.equal(GOAL_SOUNDS.length, 50);
   assert.equal(new Set(GOAL_SOUNDS.map((s) => s.id)).size, 50);
   assert.equal(new Set(GOAL_SOUNDS.map((s) => s.name)).size, 50);
