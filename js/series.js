@@ -1,8 +1,11 @@
-// Spielmodus: Einzelspiel oder "Best of 3". Reine Logik ohne DOM -> mit Node testbar.
+// Spielmodus: Einzelspiel, "Best of 3" oder "1 gegen 2". Reine Logik ohne DOM -> mit Node testbar.
 //
 // Best of 3: Beide Teams bleiben auf ihrer Seite (A = Schwarz, B = Weiß). Nach jedem Spiel tauschen
 // die beiden Mitspieler eines Teams ihre Position: wer vorne war (Mittelfeld + Sturm), spielt hinten
 // (Abwehr + Tor) und umgekehrt. Wer zuerst 2 Spiele gewinnt, gewinnt die Runde.
+//
+// 1 gegen 2 (solo3): ebenfalls Best of 3. Ein Spieler hat allein alle Stangen seines Teams und steht deshalb
+// in der Aufstellung auf beiden Positionen: { D: id, O: id }. Im Zweierteam wird wie oben getauscht.
 
 export const TEAM = { A: 'Schwarz', B: 'Weiß' };
 export const WIN_SCORE = 10;   // ein Spiel endet bei 10 Toren, 1 Tor Vorsprung reicht (10:9 gewinnt)
@@ -11,7 +14,13 @@ export const BO3_WINS = 2;
 export const MODES = {
   single: { label: 'Einzelspiel' },
   bo3: { label: 'Best of 3' },
+  solo3: { label: '1 gegen 2, Best of 3' },
 };
+/** Modi, die als Runde bis 2 Siege gespielt werden. */
+export const isRoundMode = (mode) => mode === 'bo3' || mode === 'solo3';
+
+/** Spielt dieses Team mit nur einem Spieler? */
+export const isSolo = (lineup, t) => !!lineup?.[t]?.D && lineup[t].D === lineup[t].O;
 
 /** Vorne/hinten innerhalb beider Teams tauschen, Seiten bleiben gleich. */
 export function swapPositions(l) {
@@ -19,8 +28,8 @@ export function swapPositions(l) {
 }
 
 /** Neue Best-of-3-Runde. lineup = Aufstellung für Spiel 1. */
-export function createSeries(id, lineup, startedAt = Date.now()) {
-  return { id, mode: 'bo3', startedAt, lineup, wins: { A: 0, B: 0 }, gameNo: 1, done: false, winner: null };
+export function createSeries(id, lineup, startedAt = Date.now(), mode = 'bo3') {
+  return { id, mode, startedAt, lineup, wins: { A: 0, B: 0 }, gameNo: 1, done: false, winner: null };
 }
 
 /** Aufstellung für Spiel n (1-basiert) der Runde. */
@@ -37,17 +46,17 @@ export function recordSeriesGame(series, winner) {
 
 /** Info, die in jedem gespeicherten Spiel einer Runde steht. */
 export function seriesTag(series) {
-  return { id: series.id, mode: 'bo3', game: series.gameNo };
+  return { id: series.id, mode: series.mode, game: series.gameNo };
 }
 
 /**
- * Best-of-3-Runden aus den gespeicherten Spielen zusammensetzen (Spiele tragen series.id).
+ * Runden (Best of 3 und 1 gegen 2) aus den gespeicherten Spielen zusammensetzen (Spiele tragen series.id).
  * Ältere Spiele ohne series-Feld sind Einzelspiele.
  */
 export function collectRounds(games) {
   const by = {};
   for (const g of games) {
-    if (g.series?.mode !== 'bo3' || !g.winner) continue;
+    if (!isRoundMode(g.series?.mode) || !g.winner) continue;
     (by[g.series.id] ??= []).push(g);
   }
   return Object.entries(by).map(([id, gs]) => {
@@ -61,8 +70,8 @@ export function collectRounds(games) {
     }
     const first = gs[0].lineup;
     return {
-      id, games: gs, wins, winner, complete: !!winner,
-      teams: { A: [first.A.D, first.A.O], B: [first.B.D, first.B.O] },
+      id, mode: gs[0].series.mode, games: gs, wins, winner, complete: !!winner,
+      teams: { A: [...new Set([first.A.D, first.A.O])], B: [...new Set([first.B.D, first.B.O])] },
       startedAt: gs[0].startedAt, endedAt: gs[gs.length - 1].endedAt ?? gs[gs.length - 1].startedAt,
     };
   }).sort((a, b) => a.startedAt - b.startedAt);

@@ -16,7 +16,9 @@ import { computeRanking } from './ranking.js';
 import { renderHome } from './home.js';
 import { goalSplash } from './effects.js';
 import { missingDefaults, canAutoFill, sortPlayers } from './players.js';
-import { TEAM, WIN_SCORE, MODES, createSeries, recordSeriesGame, lineupForGame, seriesTag, collectRounds } from './series.js';
+import { TEAM, WIN_SCORE, MODES, isRoundMode, isSolo, createSeries, recordSeriesGame, lineupForGame, seriesTag, collectRounds } from './series.js';
+import { speak, mute } from './voice.js';
+import { setupVoice } from './voice-ui.js';
 
 const $ = (s) => document.querySelector(s);
 // Alle Änderungen an Spielern/Spielen laufen über sync: lokal speichern + (falls Gruppe verbunden) mit allen teilen.
@@ -28,8 +30,9 @@ const state = {
   settings: { table: { ...DEFAULT_TABLE }, detection: { ...DEFAULT_DETECTION }, specials: { ...DEFAULT_SPECIALS } },
   calib: null,          // { corners:[{x,y}] normiert 0..1, ball:{h,s,v}, auto?, rods?, goalCenter?, teamColors? }
   lineup: null,
-  mode: 'single',       // 'single' = Einzelspiel, 'bo3' = Best of 3 (wird bei jedem Spielstart gewählt)
-  series: null,         // laufende Best-of-3-Runde
+  solo: null,           // Aufstellung für 1 gegen 2: { side: 'A'|'B', player, D, O } (D/O = Zweierteam)
+  mode: 'single',       // 'single' = Einzelspiel, 'bo3' = Best of 3, 'solo3' = 1 gegen 2 (wird bei jedem Spielstart gewählt)
+  series: null,         // laufende Runde (Best of 3 oder 1 gegen 2)
   engine: null, gameStartedAt: null,
   running: false, calibrating: null, trail: [],
 };
@@ -42,7 +45,7 @@ function toast(msg, ms = 2600) {
 // Namen kommen jetzt auch von anderen Handys -> HTML-Sonderzeichen entfernen, da sie in innerHTML landen
 const nameOf = (id) => String(state.players.find((p) => p.id === id)?.name ?? 'Unbekannt').replace(/[<>&"'`]/g, '');
 function say(text) {
-  try { if (!('speechSynthesis' in window)) return; const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; speechSynthesis.speak(u); } catch { /* egal */ }
+  if (!voice?.busy) speak(text); // nicht in die Fragen der Sprachsteuerung hineinreden
 }
 /** Tischmaße inkl. automatisch vermessener Stangen und Tor-Mitten. */
 function tableNow() {
@@ -79,6 +82,7 @@ async function load() {
   const snd = { enabled: true, volume: 0.8, ...(await db.getSetting('sound')) };
   setSoundOptions(snd); $('#chk-sound').checked = snd.enabled; $('#rng-volume').value = Math.round(snd.volume * 100);
   $('#chk-autonext').checked = (await db.getSetting('autonext')) ?? true;
+  state.solo = (await db.getSetting('solo')) ?? null;
   setMode((await db.getSetting('mode')) ?? 'single');
   renderPlayers(); renderLineup(); renderSettingsForm(); updateTopStatus(); refreshHome();
   $('#about').innerHTML = `Version ${APP_VERSION} · Erkennung läuft komplett auf dem Gerät, es werden keine Videos gespeichert oder hochgeladen.`;
@@ -152,7 +156,29 @@ function renderLineup() {
     }
     sel.onchange = () => { readLineup(); };
   }
+  renderSolo();
   updateNames();
+}
+/** Auswahl für 1 gegen 2: wer allein spielt, auf welcher Seite, und das Zweierteam. */
+function renderSolo() {
+  const ids = state.players.map((p) => p.id), s = state.solo;
+  if (!s || new Set([s.player, s.D, s.O]).size < 3 || [s.player, s.D, s.O].some((id) => !ids.includes(id))) {
+    state.solo = ids.length >= 3 ? { side: s?.side ?? 'A', player: ids[0], D: ids[1], O: ids[2] } : null;
+  }
+  for (const [key, el] of [['player', '#sel-solo'], ['D', '#sel-pairD'], ['O', '#sel-pairO']]) {
+    const sel = $(el); sel.innerHTML = '';
+    for (const pl of state.players) sel.add(new Option(pl.name, pl.id, false, state.solo?.[key] === pl.id));
+    sel.onchange = readSolo;
+  }
+  $('#sel-side').value = state.solo?.side ?? 'A'; $('#sel-side').onchange = readSolo;
+}
+function readSolo() {
+  state.solo = { side: $('#sel-side').value, player: $('#sel-solo').value, D: $('#sel-pairD').value, O: $('#sel-pairO').value };
+  db.setSetting('solo', state.solo);
+}
+function soloLineup() {
+  const { side, player, D, O } = state.solo, solo = { D: player, O: player }, pair = { D, O };
+  return side === 'A' ? { A: solo, B: pair } : { A: pair, B: solo };
 }
 function readLineup() {
   const l = { A: {}, B: {} };
@@ -162,22 +188,27 @@ function readLineup() {
 }
 function updateNames() {
   const l = state.engine?.lineup ?? state.lineup;
-  $('#name-a').textContent = l ? `hinten ${nameOf(l.A.D)} · vorne ${nameOf(l.A.O)}` : TEAM.A;
-  $('#name-b').textContent = l ? `hinten ${nameOf(l.B.D)} · vorne ${nameOf(l.B.O)}` : TEAM.B;
+  const text = (t) => (isSolo(l, t) ? `allein ${nameOf(l[t].D)}` : `hinten ${nameOf(l[t].D)} · vorne ${nameOf(l[t].O)}`);
+  $('#name-a').textContent = l ? text('A') : TEAM.A;
+  $('#name-b').textContent = l ? text('B') : TEAM.B;
 }
-const teamNames = (l, t) => `${nameOf(l[t].D)} & ${nameOf(l[t].O)}`;
+const teamNames = (l, t) => (isSolo(l, t) ? nameOf(l[t].D) : `${nameOf(l[t].D)} & ${nameOf(l[t].O)}`);
+const teamPositions = (l, t) => (isSolo(l, t) ? `${nameOf(l[t].D)} allein` : `${nameOf(l[t].D)} hinten, ${nameOf(l[t].O)} vorne`);
 
-// ---------- Spielmodus: Einzelspiel / Best of 3 ----------
+// ---------- Spielmodus: Einzelspiel / Best of 3 / 1 gegen 2 ----------
 function setMode(m) {
   state.mode = MODES[m] ? m : 'single';
   document.querySelectorAll('input[name="mode"]').forEach((r) => { r.checked = r.value === state.mode; });
+  $('#lineup-teams').classList.toggle('hidden', state.mode === 'solo3');
+  $('#lineup-solo').classList.toggle('hidden', state.mode !== 'solo3');
+  $('#btn-rotate').classList.toggle('hidden', state.mode === 'solo3');
 }
 document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener('change', () => { setMode(r.value); db.setSetting('mode', state.mode); }));
 function updateSeriesBar() {
   const bar = $('#series-bar'), s = state.series;
   bar.classList.toggle('hidden', !s);
   if (!s) return;
-  bar.innerHTML = `Best of 3 · Spiel ${s.gameNo} · Runde <span class="pill-A">${TEAM.A} ${s.wins.A}</span> : <span class="pill-B">${s.wins.B} ${TEAM.B}</span>`;
+  bar.innerHTML = `${MODES[s.mode].label} · Spiel ${s.gameNo} · Runde <span class="pill-A">${TEAM.A} ${s.wins.A}</span> : <span class="pill-B">${s.wins.B} ${TEAM.B}</span>`;
 }
 
 /** Rotation: alle 3 möglichen Paarungen reihum, Positionen und Seiten wechseln. */
@@ -201,14 +232,39 @@ $('#btn-rotate').onclick = () => { const l = nextLineup(state.lineup); if (!l) r
 $('#chk-autonext').onchange = (e) => db.setSetting('autonext', e.target.checked);
 
 $('#btn-start').onclick = () => {
+  if (state.mode === 'solo3') {
+    if (state.players.length < 3) return toast('Bitte zuerst 3 Spieler anlegen');
+    readSolo();
+    if (new Set([state.solo.player, state.solo.D, state.solo.O]).size < 3) return toast('Jeder Spieler darf nur einmal aufgestellt sein');
+    return startMatch('solo3', soloLineup());
+  }
   if (state.players.length < 4) return toast('Bitte zuerst 4 Spieler anlegen');
   const l = readLineup();
   if (new Set(Object.values(l.A).concat(Object.values(l.B))).size < 4) return toast('Jeder Spieler darf nur einmal aufgestellt sein');
-  state.series = state.mode === 'bo3' ? createSeries(uid(), l) : null;
-  startGame(state.series ? lineupForGame(state.series) : l);
+  startMatch(state.mode, l);
+};
+
+/** Neues Spiel bzw. neue Runde beginnen (vom Knopf oder per Sprache). */
+function startMatch(mode, lineup) {
+  state.series = isRoundMode(mode) ? createSeries(uid(), lineup, Date.now(), mode) : null;
+  startGame(state.series ? lineupForGame(state.series) : lineup);
   show('live');
   if (!state.running) toast('Spiel bereit – jetzt Kamera starten');
-};
+}
+/** Per Sprache gewählte Aufstellung übernehmen, damit sie auch im Formular steht. */
+function startByVoice({ mode, lineup }) {
+  if (mode === 'solo3') {
+    const side = isSolo(lineup, 'A') ? 'A' : 'B', pair = lineup[side === 'A' ? 'B' : 'A'];
+    state.solo = { side, player: lineup[side].D, D: pair.D, O: pair.O }; db.setSetting('solo', state.solo);
+  } else { state.lineup = lineup; db.setSetting('lineup', lineup); }
+  setMode(mode); db.setSetting('mode', mode); renderLineup();
+  startMatch(mode, lineup);
+  // Das Handy liegt schon am Tisch: Kamera ohne weiteren Tipp starten (klappt, wenn sie einmal freigegeben wurde)
+  if (!state.running) startCamera();
+}
+/** Würde ein neues Spiel gerade einen Spielstand verwerfen? */
+const matchInProgress = () => (!!state.engine && !state.engine.finished && state.engine.goals.length > 0)
+  || (!!state.series && !state.series.done && state.series.gameNo > 1);
 
 // ---------- Spiel ----------
 function startGame(lineup) {
@@ -220,8 +276,8 @@ function startGame(lineup) {
   $('#ticker').innerHTML = '';
   $('#banner').classList.add('hidden');
   updateScore(); updateNames(); updateSeriesBar();
-  const pos = (t) => `${nameOf(lineup[t].D)} hinten, ${nameOf(lineup[t].O)} vorne`;
-  const what = state.series ? `Best of 3, Spiel ${state.series.gameNo}` : 'Einzelspiel';
+  const pos = (t) => teamPositions(lineup, t);
+  const what = state.series ? `${MODES[state.series.mode].label}, Spiel ${state.series.gameNo}` : 'Einzelspiel';
   addTicker(`Anpfiff (${what}): <span class="pill-A">${TEAM.A}</span> ${pos('A')} gegen <span class="pill-B">${TEAM.B}</span> ${pos('B')}`);
 }
 
@@ -255,6 +311,7 @@ function onEvent(ev) {
       addTicker(`🎉 <b>${nameOf(g.scorer)}</b> hat das <b>${milestone}. Tor</b> geschossen!`);
       celebrate(`🎉 ${nameOf(g.scorer)}: ${milestone} Tore!`);
     } else soundSec = playGoalSound();
+    mute(soundSec * 1000 + 300); // die Sprachsteuerung soll den Tor-Sound nicht hören
     // Ansage erst nach dem Sound, damit sich beides nicht überlagert
     setTimeout(() => {
       if (milestone) say(`Wahnsinn! ${nameOf(g.scorer)} hat ${milestone} Tore geschossen!`);
@@ -290,7 +347,7 @@ function flash(team) {
 
 async function finishGame(winner) {
   const e = state.engine;
-  const extra = { id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', mode: state.series ? 'bo3' : 'single' };
+  const extra = { id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', mode: state.series?.mode ?? 'single' };
   if (state.series) extra.series = seriesTag(state.series);
   const rec = e.toRecord(extra);
   await sync.saveGame(rec); state.games.push(rec); updateTopStatus(); refreshHome();
@@ -310,10 +367,10 @@ async function finishGame(winner) {
       b.textContent = `🏆 ${TEAM[winner]} gewinnt Spiel ${s.gameNo - 1} (${result}). Runde ${s.wins.A}:${s.wins.B}.`;
       label = `Spiel ${s.gameNo} (Positionen getauscht)`;
     } else {
-      b.textContent = `🏆🏆 ${TEAM[winner]} (${names}) gewinnt die Best-of-3-Runde ${s.wins.A}:${s.wins.B}!`;
+      b.textContent = `🏆🏆 ${TEAM[winner]} (${names}) gewinnt die Runde ${s.wins.A}:${s.wins.B}!`;
       say(`Team ${TEAM[winner]} gewinnt die Runde ${s.wins[winner]} zu ${s.wins[winner === 'A' ? 'B' : 'A']}.`);
       addTicker(`🏆 Runde an <span class="pill-${winner}">${TEAM[winner]}</span> (${names}) – ${s.wins.A}:${s.wins.B}`);
-      if ($('#chk-autonext').checked && state.players.length >= 4) {
+      if (s.mode === 'bo3' && $('#chk-autonext').checked && state.players.length >= 4) {
         const l = nextLineup(s.lineup);
         next = l; label = 'Neue Best-of-3-Runde';
         onStart = () => { state.series = createSeries(uid(), l); };
@@ -327,12 +384,13 @@ async function finishGame(winner) {
   let n = 20;
   const tick = () => {
     if (state.engine !== e) return;
+    if (voice.busy) { setTimeout(tick, 1000); return; } // per Sprache wird gerade ein neues Spiel eingerichtet
     if (n-- <= 0) {
       onStart?.();
-      state.lineup = state.series ? state.series.lineup : next; db.setSetting('lineup', state.lineup); renderLineup();
+      if (state.series?.mode !== 'solo3') { state.lineup = state.series ? state.series.lineup : next; db.setSetting('lineup', state.lineup); renderLineup(); }
       startGame(next); return;
     }
-    b.textContent = `${head} ${label} in ${n + 1}s: ${TEAM.A} hinten ${nameOf(next.A.D)}, vorne ${nameOf(next.A.O)} · ${TEAM.B} hinten ${nameOf(next.B.D)}, vorne ${nameOf(next.B.O)}`;
+    b.textContent = `${head} ${label} in ${n + 1}s: ${TEAM.A} ${teamPositions(next, 'A')} · ${TEAM.B} ${teamPositions(next, 'B')}`;
     setTimeout(tick, 1000);
   };
   tick();
@@ -345,7 +403,7 @@ $('#btn-abort').onclick = async () => {
   if (!state.engine) return;
   const e = state.engine;
   if (e.goals.length && confirm('Zwischenstand trotzdem speichern? (zählt nur, wenn es einen Führenden gibt)')) {
-    const extra = { id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', aborted: true, mode: state.series ? 'bo3' : 'single' };
+    const extra = { id: uid(), startedAt: state.gameStartedAt, endedAt: Date.now(), source: 'camera', aborted: true, mode: state.series?.mode ?? 'single' };
     if (state.series) extra.series = seriesTag(state.series);
     const rec = e.toRecord(extra);
     if (rec.winner) { await sync.saveGame(rec); state.games.push(rec); updateTopStatus(); refreshHome(); }
@@ -670,13 +728,14 @@ function scorerSummary(g) {
   for (const x of g.goals) { const k = x.ownGoal ? `Eigentor ${nameOf(x.scorer)}` : x.scorer ? nameOf(x.scorer) : 'unbekannt'; n[k] = (n[k] || 0) + 1; }
   return Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') || 'keine Tore';
 }
-/** " · Best of 3, Spiel 2 · Runde 1:1" bzw. " · Einzelspiel" */
+/** " · Best of 3, Spiel 2 · Runde 1:1", " · 1 gegen 2, Best of 3, Spiel 1 · …" bzw. " · Einzelspiel" */
 function roundInfo(g, rounds) {
-  if (g.series?.mode !== 'bo3') return ' · Einzelspiel';
+  if (!isRoundMode(g.series?.mode)) return ' · Einzelspiel';
+  const what = `${MODES[g.series.mode].label}, Spiel ${g.series.game}`;
   const r = rounds[g.series.id];
-  if (!r) return ` · Best of 3, Spiel ${g.series.game}`;
+  if (!r) return ` · ${what}`;
   const res = r.complete ? `Runde ${r.wins.A}:${r.wins.B} für ${TEAM[r.winner]}` : `Runde ${r.wins.A}:${r.wins.B} (nicht beendet)`;
-  return ` · Best of 3, Spiel ${g.series.game} · ${res}`;
+  return ` · ${what} · ${res}`;
 }
 function renderHistory() {
   const box = $('#history'); box.innerHTML = '';
@@ -688,7 +747,7 @@ function renderHistory() {
     const date = new Date(g.startedAt).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
     const strip = g.goals.map((x) => `<span class="${x.scoringTeam}" title="${x.scorer ? nameOf(x.scorer) : '?'}">${x.ownGoal ? '🙈' : ''}${x.scorer ? nameOf(x.scorer).slice(0, 3) : '?'}${x.tags.filter((t) => t !== 'eigentor').map((t) => SPECIAL_LABELS[t].icon).join('')}</span>`).join('');
     d.innerHTML = `<div class="game"><div><div class="muted small">${date}${roundInfo(g, rounds)}${g.source === 'demo' ? ' · Demo' : ''}${g.aborted ? ' · abgebrochen' : ''}</div>
-      <div><span class="pill-A">${TEAM.A}</span> ${nameOf(g.lineup.A.D)} & ${nameOf(g.lineup.A.O)} vs. <span class="pill-B">${TEAM.B}</span> ${nameOf(g.lineup.B.D)} & ${nameOf(g.lineup.B.O)}</div></div>
+      <div><span class="pill-A">${TEAM.A}</span> ${teamNames(g.lineup, 'A')} vs. <span class="pill-B">${TEAM.B}</span> ${teamNames(g.lineup, 'B')}</div></div>
       <div class="res">${g.score.A}:${g.score.B}</div></div>
       <div class="game-meta muted small"><span>⏱️ ${fmtTime(g.durationMs ?? 0)} min</span><span>⚽ ${scorerSummary(g)}</span></div>
       <div class="goal-strip">${strip}</div>
@@ -819,5 +878,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
   }).catch(() => {});
 }
+const voice = setupVoice({
+  players: () => state.players, running: matchInProgress, start: startByVoice, toast,
+  getSetting: (k) => db.getSetting(k), setSetting: (k, v) => db.setSetting(k, v),
+});
 load().then(() => sync.init()).then(ensureDefaultPlayers);
 setupShare({ sync, toast, reload: async () => { await load(); await ensureDefaultPlayers(); } });
