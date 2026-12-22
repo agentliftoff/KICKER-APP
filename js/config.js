@@ -1,5 +1,5 @@
 // Wird in ⚙️ Mehr ganz unten angezeigt. Bei jeder Änderung hochzählen (zusammen mit CACHE in sw.js).
-export const APP_VERSION = '0.4 (automatische Tisch-Erkennung)';
+export const APP_VERSION = '0.5 (Gaming-Look und Rangliste)';
 
 // Standard-Einstellungen. Alles hier kann in der App unter "Einstellungen" überschrieben werden.
 

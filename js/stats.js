@@ -2,17 +2,15 @@
 
 import { SPECIAL_LABELS } from './config.js';
 import { collectRounds } from './series.js';
+import { computeRanking, teamPlayers, START_POINTS } from './ranking.js';
 
-const ELO_START = 1000, ELO_K = 32;
-const teamOf = (lineup, pid) => (Object.values(lineup.A).includes(pid) ? 'A' : Object.values(lineup.B).includes(pid) ? 'B' : null);
-const posOf = (lineup, pid) => { for (const t of ['A', 'B']) for (const p of ['D', 'O']) if (lineup[t][p] === pid) return p; return null; };
 
 function emptyPlayer(p) {
   return {
     id: p.id, name: p.name, games: 0, wins: 0, losses: 0, goals: 0, ownGoals: 0, assists: 0,
     conceded: 0, gamesAsDefender: 0, gamesAsAttacker: 0, shots: [], maxShot: 0,
     specials: Object.fromEntries(Object.keys(SPECIAL_LABELS).map((k) => [k, 0])),
-    rods: {}, form: [], rounds: 0, roundWins: 0, pos: { D: { games: 0, wins: 0 }, O: { games: 0, wins: 0 } }, mates: {}, opps: {}, elo: ELO_START, eloHistory: [], streak: 0, bestStreak: 0, shutoutWins: 0, shutoutLosses: 0,
+    rods: {}, form: [], rounds: 0, roundWins: 0, pos: { D: { games: 0, wins: 0 }, O: { games: 0, wins: 0 }, S: { games: 0, wins: 0 } }, mates: {}, opps: {}, points: START_POINTS, pointsHistory: [], playMs: 0, touches: 0, steals: 0, saves: 0, topKick: 0, detailGames: 0, streak: 0, bestStreak: 0, shutoutWins: 0, shutoutLosses: 0,
   };
 }
 
@@ -25,37 +23,38 @@ export function computeStats(games, players) {
   const goalsByWeek = {};
 
   for (const g of sorted) {
-    const ids = [g.lineup.A.D, g.lineup.A.O, g.lineup.B.D, g.lineup.B.O];
-    // Elo (Team-Elo = Durchschnitt)
-    const teamElo = (t) => ((P[g.lineup[t].D]?.elo ?? ELO_START) + (P[g.lineup[t].O]?.elo ?? ELO_START)) / 2;
-    const eA = 1 / (1 + 10 ** ((teamElo('B') - teamElo('A')) / 400));
     const margin = Math.abs(g.score.A - g.score.B);
-    const mult = Math.log(margin + 1) + 0.5; // höherer Sieg -> mehr Punkte
-    const deltaA = ELO_K * mult * ((g.winner === 'A' ? 1 : 0) - eA);
 
     for (const t of ['A', 'B']) {
-      for (const pos of ['D', 'O']) {
-        const s = P[g.lineup[t][pos]];
+      const team = teamPlayers(g.lineup, t), solo = team.length === 1;
+      for (const pid of team) {
+        const s = P[pid];
         if (!s) continue;
+        const pos = solo ? 'S' : g.lineup[t].D === pid ? 'D' : 'O';
         const won = g.winner === t;
         s.games++; won ? s.wins++ : s.losses++;
         s.form.push(won ? 'S' : 'N');
         s.pos[pos].games++; if (won) s.pos[pos].wins++;
-        const mate = g.lineup[t][pos === 'D' ? 'O' : 'D'];
-        s.mates[mate] ??= { games: 0, wins: 0 }; s.mates[mate].games++; if (won) s.mates[mate].wins++;
-        for (const o of Object.values(g.lineup[t === 'A' ? 'B' : 'A'])) { s.opps[o] ??= { games: 0, wins: 0 }; s.opps[o].games++; if (won) s.opps[o].wins++; }
-        pos === 'D' ? s.gamesAsDefender++ : s.gamesAsAttacker++;
+        for (const mate of team) {
+          if (mate === pid) continue;
+          s.mates[mate] ??= { games: 0, wins: 0 }; s.mates[mate].games++; if (won) s.mates[mate].wins++;
+        }
+        for (const o of teamPlayers(g.lineup, t === 'A' ? 'B' : 'A')) { s.opps[o] ??= { games: 0, wins: 0 }; s.opps[o].games++; if (won) s.opps[o].wins++; }
+        if (pos !== 'O') s.gamesAsDefender++; // allein spielt man Abwehr und Sturm
+        if (pos !== 'D') s.gamesAsAttacker++;
+        s.playMs += g.durationMs || 0;
+        const d = g.playerStats?.[pid]; // erst seit Version 0.5 gespeichert
+        if (d) { s.detailGames++; s.touches += d.touches; s.steals += d.steals; s.saves += d.saves; s.topKick = Math.max(s.topKick, d.topKickKmh); }
         s.streak = won ? Math.max(1, s.streak + 1) : Math.min(-1, s.streak - 1);
         s.bestStreak = Math.max(s.bestStreak, s.streak);
         const opp = t === 'A' ? g.score.B : g.score.A;
         const own = g.score[t];
         if (won && opp === 0) s.shutoutWins++;
         if (!won && own === 0) s.shutoutLosses++;
-        s.elo += t === 'A' ? deltaA : -deltaA;
-        s.eloHistory.push({ t: g.startedAt, elo: Math.round(s.elo) });
       }
-      const key = [g.lineup[t].D, g.lineup[t].O].sort().join('+');
-      pairs[key] ??= { ids: [g.lineup[t].D, g.lineup[t].O], games: 0, wins: 0, goalsFor: 0, goalsAgainst: 0 };
+      if (solo) continue;
+      const key = [...team].sort().join('+');
+      pairs[key] ??= { ids: team, games: 0, wins: 0, goalsFor: 0, goalsAgainst: 0 };
       pairs[key].games++; if (g.winner === t) pairs[key].wins++;
       pairs[key].goalsFor += g.score[t]; pairs[key].goalsAgainst += g.score[t === 'A' ? 'B' : 'A'];
     }
@@ -98,13 +97,12 @@ export function computeStats(games, players) {
       if (!records.mostGoalsInGame || n > records.mostGoalsInGame.n) records.mostGoalsInGame = { player: pid, n, at: g.startedAt };
     if (!records.longestGame || g.durationMs > records.longestGame.durationMs) records.longestGame = { durationMs: g.durationMs, at: g.startedAt, score: g.score };
     if (!records.biggestWin || margin > records.biggestWin.margin) records.biggestWin = { margin, score: g.score, lineup: g.lineup, at: g.startedAt };
-    void ids;
   }
 
   // Best-of-3-Runden: Teams bleiben gleich, nur vorne/hinten wird getauscht -> Runde zählt fürs Team
   const rounds = collectRounds(games);
   const done = rounds.filter((r) => r.complete);
-  for (const r of done) for (const t of ['A', 'B']) for (const pid of r.teams[t]) {
+  for (const r of done) for (const t of ['A', 'B']) for (const pid of new Set(r.teams[t])) {
     if (!P[pid]) continue;
     P[pid].rounds++; if (r.winner === t) P[pid].roundWins++;
   }
@@ -113,12 +111,14 @@ export function computeStats(games, players) {
     sweeps: done.filter((r) => Math.min(r.wins.A, r.wins.B) === 0).length,
     deciders: done.filter((r) => Math.min(r.wins.A, r.wins.B) === 1).length,
     sideWins: { A: done.filter((r) => r.winner === 'A').length, B: done.filter((r) => r.winner === 'B').length },
-    singles: sorted.filter((g) => g.series?.mode !== 'bo3').length,
+    singles: sorted.filter((g) => !g.series).length,
   };
+
+  const ranking = computeRanking(games, players);
+  for (const r of ranking.table) Object.assign(P[r.id], { points: r.points, pointsHistory: r.history, rank: r.rank, marginSum: r.marginSum, avgMargin: r.avgMargin });
 
   const list = Object.values(P).map((s) => ({
     ...s,
-    elo: Math.round(s.elo),
     winRate: s.games ? s.wins / s.games : 0,
     roundWinRate: s.rounds ? s.roundWins / s.rounds : 0,
     goalsPerGame: s.games ? s.goals / s.games : 0,
@@ -134,7 +134,7 @@ export function computeStats(games, players) {
   const { days, ...rest } = totals;
 
   return {
-    players: list.sort((a, b) => b.elo - a.elo),
+    players: ranking.table.map((r) => list.find((s) => s.id === r.id)),
     pairs: Object.values(pairs).map((p) => ({ ...p, winRate: p.games ? p.wins / p.games : 0 })).sort((a, b) => b.winRate - a.winRate || b.games - a.games),
     records,
     rounds: [...rounds].reverse(), roundTotals,

@@ -32,6 +32,7 @@ export class MatchEngine {
     this.finished = false;
     this.seg = null;
     this.pending = null;
+    this.playerStats = {};   // je Spieler: Ballkontakte, Ballgewinne, Paraden, härtester Schuss
     this.stats = { frames: 0, seenFrames: 0, touches: 0, maxSpeedKmh: 0 };
   }
 
@@ -153,10 +154,24 @@ export class MatchEngine {
         team: info.team, player: this.playerFor(info.team, info.pos), speedKmh: kmh,
       };
     }
+    if (touch.kind === 'kick') this._countPlayer(touch);
     this.touches.push(touch);
     if (this.touches.length > 60) this.touches.shift();
     this.stats.touches++;
     this.onEvent({ type: 'touch', touch });
+  }
+
+  /** Spieler-Zähler für einen Ballkontakt; muss vor dem Eintragen in this.touches laufen. */
+  _countPlayer(touch) {
+    if (!touch.player) return;
+    const s = (this.playerStats[touch.player] ??= { touches: 0, steals: 0, saves: 0, topKickKmh: 0 });
+    s.touches++;
+    s.topKickKmh = Math.max(s.topKickKmh, Math.round(touch.speedKmh * 10) / 10);
+    const prev = this.touches.findLast((x) => x.kind === 'kick');
+    if (prev && prev.team !== touch.team) {
+      s.steals++;                                 // Ball vom Gegner übernommen
+      if (touch.rod === 'Torwart') s.saves++;     // … und zwar mit dem Torwart
+    }
   }
 
   _mouthOk(y, side) {
@@ -304,6 +319,7 @@ export class MatchEngine {
       durationMs: this.goals.length ? this.goals[this.goals.length - 1].t : 0,
       maxSpeedKmh: Math.round(this.stats.maxSpeedKmh * 10) / 10,
       touches: this.stats.touches,
+      playerStats: this.playerStats,
       ballVisibility: this.stats.frames ? this.stats.seenFrames / this.stats.frames : 0,
       ...extra,
     };

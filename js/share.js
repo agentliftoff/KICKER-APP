@@ -3,6 +3,7 @@
 
 import { newGroupCode, makeInviteLink, parseInvite, normalizeUrl } from './sync.js';
 import { SYNC_DB_URL } from './config.js';
+import { isPristine } from './players.js';
 
 const $ = (s) => document.querySelector(s);
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -32,15 +33,19 @@ export function setupShare({ sync, toast, reload }) {
   render();
   if (SYNC_DB_URL) $('#sync-url').value = SYNC_DB_URL;
 
-  async function join(cfg) {
-    const hasLocal = (await sync.store.allGames()).length + (await sync.store.allPlayers()).length > 0;
+  async function join(cfg, { create = false } = {}) {
+    const games = await sync.store.allGames(), players = await sync.store.allPlayers();
     let mode = 'upload';
-    if (hasLocal) {
+    if (!create && isPristine(players, games)) {
+      // Nur die automatischen Standardspieler: Es gelten die Spieler der Gruppe (fehlen dort welche, werden sie danach ergänzt)
+      mode = 'replace';
+    } else if (!create) {
       mode = confirm('Auf diesem Gerät sind schon Spieler/Spiele gespeichert.\n\nOK = in die Gruppe übernehmen\nAbbrechen = verwerfen und nur die Daten der Gruppe nutzen') ? 'upload' : 'replace';
     }
     try {
       toast('Verbinde mit der Gruppe …');
       await sync.connect(cfg, { mode });
+      if (mode === 'replace') await sync.store.setSetting('defaultPlayersDone', false);
       await reload();
       toast('✓ Gruppe verbunden – ihr seht jetzt alle dieselben Statistiken', 4000);
     } catch (err) { toast('Verbinden fehlgeschlagen: ' + err.message, 6000); }
@@ -59,7 +64,7 @@ export function setupShare({ sync, toast, reload }) {
     let url;
     try { url = normalizeUrl($('#sync-url').value); } catch { url = ''; }
     if (!/firebasedatabase\.app|firebaseio\.com/.test(url)) return toast('Bitte die Adresse der Firebase-Datenbank eintragen (endet auf firebasedatabase.app)', 5000);
-    join({ url, group: newGroupCode() });
+    join({ url, group: newGroupCode() }, { create: true });
   };
   $('#btn-sync-share').onclick = async () => {
     const url = $('#sync-link').value;

@@ -71,14 +71,13 @@ test('Spiel endet automatisch bei 10 Toren', () => {
   assert.ok(withScorer / rec.goals.length > 0.9, `Schütze erkannt in ${withScorer}/${rec.goals.length}`);
 });
 
-test('Statistik: Tore, Gegentore, Elo und Auszeichnungen', () => {
+test('Statistik: Tore, Gegentore, Punkte und Auszeichnungen', () => {
   const players = ['anna', 'ben', 'carl', 'dora'].map((id) => ({ id, name: id }));
   const games = [1, 2, 3, 4, 5].map((s) => simulateGame(lineup, { seed: s, startedAt: s * 1e8, strengthA: 0.7 }));
   const st = computeStats(games, players);
   const goalsTotal = games.reduce((a, g) => a + g.goals.length, 0);
   assert.equal(st.totals.goals, goalsTotal);
-  const sumElo = st.players.reduce((a, p) => a + p.elo, 0);
-  assert.ok(Math.abs(sumElo - 4000) <= 2, 'Elo ist ein Nullsummenspiel');
+  assert.ok(st.players.every((p, i) => p.points === p.pointsHistory.at(-1).points && (!i || p.points <= st.players[i - 1].points)), 'nach Punkten sortiert');
   const conceded = st.players.reduce((a, p) => a + p.conceded, 0);
   assert.equal(conceded, goalsTotal);
   assert.ok(st.awards.length >= 3);
