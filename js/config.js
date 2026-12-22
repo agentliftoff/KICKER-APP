@@ -1,5 +1,5 @@
 // Wird in ⚙️ Mehr ganz unten angezeigt. Bei jeder Änderung hochzählen (zusammen mit CACHE in sw.js).
-export const APP_VERSION = '0.5 (Gaming-Look und Rangliste)';
+export const APP_VERSION = '0.6 (Sprachsteuerung und 1 gegen 2)';
 
 // Standard-Einstellungen. Alles hier kann in der App unter "Einstellungen" überschrieben werden.
 

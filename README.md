@@ -72,7 +72,7 @@ und lassen sich leicht anpassen.
 
    Wurde das Handy bewegt: **🎯 Tisch neu erkennen** tippen. Unter „Tisch-Erkennung korrigieren“ gibt es
    „Seiten tauschen“, „Ball antippen“ und als Notlösung „Ecken selbst antippen“ (die alte manuelle Kalibrierung).
-6. **Modus wählen** (Tab ⚽ Spiel): bei jedem Spielstart **Einzelspiel** oder **Best of 3**.
+6. **Modus wählen** (Tab ⚽ Spiel): bei jedem Spielstart **Einzelspiel**, **Best of 3** oder **1 gegen 2**. Oder per Sprache, siehe unten.
 7. **Spielen.** Die App zählt mit, sagt Tore per Sprachausgabe an und speichert das Spiel bei 10 Toren.
 
 ## Spielregeln
@@ -82,12 +82,30 @@ und lassen sich leicht anpassen.
 - **Best of 3:** Die Teams bleiben auf ihrer Seite. Nach jedem Spiel tauschen die beiden Mitspieler vorne und hinten.
   Wer zuerst 2 Spiele gewinnt, gewinnt die Runde. Jedes Spiel wird einzeln gespeichert (mit der jeweiligen Aufstellung,
   damit Tore immer dem richtigen Spieler zählen) und gehört über eine Runden-Kennung zu seiner Runde.
-- Nach einem Einzelspiel bzw. einer Runde startet nach 20 s automatisch die nächste Paarung (alle 3 möglichen Teams reihum), wenn das Häkchen gesetzt ist.
+- **1 gegen 2:** ebenfalls Best of 3. Einer spielt allein mit allen Stangen seiner Seite, das Zweierteam tauscht nach jedem Spiel
+  vorne und hinten. Danach startet keine neue Paarung von selbst.
+- Nach einem Einzelspiel bzw. einer Best-of-3-Runde startet nach 20 s automatisch die nächste Paarung (alle 3 möglichen Teams reihum), wenn das Häkchen gesetzt ist.
 - Ältere Spiele (vor Schwarz/Weiß) zählen als Einzelspiele. Intern heißen die Teams weiterhin A (= Schwarz, früher Blau) und B (= Weiß, früher Rot),
   deshalb brauchen gespeicherte Spiele keine Umwandlung.
 
 Ohne Tisch zum Ausprobieren: ⚙️ Mehr → **Demo-Daten erzeugen** (simulierte Best-of-3-Runden und Einzelspiele) und dann 📊 Statistik ansehen.
 Unter 📷 Live → **Video testen** könnt ihr auch ein aufgenommenes Video eures Tisches durch die Erkennung schicken.
+
+## Sprachsteuerung
+
+Handy hinlegen und **„Neues Spiel“** sagen. Die App fragt nach Spielmodus, Seite und wer hinten und vorne spielt, liest die
+Aufstellung vor und startet nach „Ja“. Antworten gehen einzeln („Tobi“) oder am Stück („Tobi hinten, Olli vorne“).
+Jederzeit möglich: „Zurück“, „Wiederholen“, „Abbrechen“. Jede Frage lässt sich auch antippen.
+
+- **Einschalten:** Knopf 🎙️ unten rechts. Beim ersten Mal lädt die App rund 50 MB Spracherkennung (am besten im WLAN).
+- **Nach jedem Öffnen der App** einmal auf den Bildschirm tippen, vorher geben Browser Mikrofon und Ton nicht frei.
+  Die App muss offen und der Bildschirm an bleiben.
+- **Datenschutz:** Die Erkennung ([Vosk](https://alphacephei.com/vosk/), Apache 2.0, Ordner `vendor/vosk/`) läuft auf dem Handy.
+  Es wird kein Ton gespeichert oder verschickt.
+- **Namen:** Erkannt werden Namen aus dem deutschen Wörterbuch der Erkennung sowie Tobi, Olli, Kay (gesprochen „Kai“) und Basti.
+  Bei anderen Namen „Nummer fünf“ sagen (Reihenfolge der Spielerliste) oder antippen.
+- Während die App spricht oder ein Tor-Sound läuft, hört sie nicht zu.
+- Code: `js/voice-dialog.js` (Fragen und Antworten, getestet), `js/voice.js` (Mikrofon, Erkennung, Ansagen), `js/voice-ui.js` (Oberfläche).
 
 ## Tor-Sounds
 

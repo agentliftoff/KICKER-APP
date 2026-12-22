@@ -5,7 +5,7 @@
 import { GOAL_SOUNDS, MILESTONE_SOUNDS, createShuffleBag, soundDuration, milestoneSoundFor } from './sound-library.js';
 
 let ctx = null, master = null, noiseBuf = null;
-let enabled = true, volume = 0.8;
+let enabled = true, volume = 0.8, micActive = false;
 const nextGoalSound = createShuffleBag(GOAL_SOUNDS.length);
 
 function ensureContext() {
@@ -24,10 +24,16 @@ function ensureContext() {
   return ctx;
 }
 
+/** Hört die Sprachsteuerung gerade zu? Auf dem iPhone schaltet 'playback' das Mikrofon stumm. */
+export function setMicActive(on) {
+  micActive = on;
+  try { if (navigator.audioSession) navigator.audioSession.type = on ? 'play-and-record' : 'playback'; } catch { /* älteres iOS */ }
+}
+
 /** Muss aus einem Tipp/Klick heraus aufgerufen werden (iOS-Regel). */
 export function unlockAudio() {
   // iOS 17+: Ton auch spielen, wenn der Stummschalter an ist (wie bei Video-Apps)
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* älteres iOS */ }
+  try { if (navigator.audioSession) navigator.audioSession.type = micActive ? 'play-and-record' : 'playback'; } catch { /* älteres iOS */ }
   const c = ensureContext();
   if (!c) return;
   if (c.state !== 'running') c.resume().catch(() => {});
